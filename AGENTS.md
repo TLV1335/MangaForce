@@ -9,7 +9,7 @@ Source of truth: [SPEC.md](SPEC.md) · Active work: [WORKPLAN.md](WORKPLAN.md) �
 - `examples/` — Sample storyboard inputs (`demo_page.json`).
 - `skills/` & `.agents/skills/` — Agent skills (`manga-storyboard`, `harness-verify`, `comfyui-kaggle-ops`).
 - `.agents/rules/` — Scoped project rules (loaded by path globs to save tokens).
-- `.claude/commands/` & `.claude/agents/` — Explicit commands and specialized subagents.
+- `.codex/hooks.json` — Codex `PreToolUse` / `PostToolUse` guardrails.
 - `tests/` — Pytest suite for schemas, prompt builder, compositor, and hooks.
 - `pose_bank/`, `characters/`, `workflows/` — Shared pose skeletons, character refs, and ComfyUI API graphs.
 

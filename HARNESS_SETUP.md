@@ -27,15 +27,13 @@ Tài liệu vận hành tất định (deterministic runbook) giúp các model g
   ---
   ```
 
-### 2) Skills & Commands
-- [ ] Skills đặt tại `.agents/skills/<name>/SKILL.md` với frontmatter:
+### 2) Skills (`.agents/skills/`)
+- [ ] Skills đặt tại `.agents/skills/<name>/SKILL.md` (Codex & Antigravity đều tự nhận diện `.agents/`) với frontmatter:
   - `name`: khớp tên thư mục `<name>`
   - `description`: `>= 40` ký tự, bắt đầu bằng `"Use when..."`
-- [ ] Slash commands đặt tại `.claude/commands/*.md`.
-- [ ] Subagent definitions đặt tại `.claude/agents/*.md`.
 
 ### 3) Hooks & Guardrails
-- [ ] `.claude/settings.json` cấu hình tối thiểu:
+- [ ] `.codex/hooks.json` cấu hình tối thiểu:
   - `PreToolUse`: gate hook chặn thao tác nguy hiểm (ví dụ chỉnh sửa `.env`, secret, hoặc lệnh phá hoại).
   - `PostToolUse`: feedback hook chạy kiểm tra nhanh sau khi sửa file (ví dụ lint/syntax check).
 - [ ] Toàn bộ script hook được commit trong `scripts/hooks/` và cấp quyền thực thi (`chmod +x`).
@@ -45,7 +43,7 @@ Tài liệu vận hành tất định (deterministic runbook) giúp các model g
 - [ ] Bộ test thực tế nằm trong `tests/` và chạy pass bằng `uv run pytest`.
 
 ### 5) CI Feedback
-- [ ] `.github/workflows/ci.yml` chạy trên `push` & `pull_request` nhánh `main`: lint, format check, `mypy`, `pytest`, và `npx -y harness-score . --min-level 3`.
+- [ ] `.github/workflows/ci.yml` chạy trên `push` & `pull_request` nhánh `main`: lint, format check, `mypy`, `pytest`, và `npx -y harness-score . --min-level 4 --references`.
 - [ ] `.pre-commit-config.yaml` tích hợp `ruff`, `ruff-format`, `check-json` và local `pytest` hook.
 
 ### 6) Hygiene & Safety
