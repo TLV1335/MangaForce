@@ -1,20 +1,14 @@
-# WORKPLAN — Epic 0: Agent Harness, Skills Audit & Repo Bootstrap
+# WORKPLAN — Epic 1: MangaForge v1.0 Core Pipeline
 
 > **Quy tắc vòng đời:** File này chỉ áp dụng cho **1 Epic / 1 nhóm issue**. Khi hoàn thành toàn bộ Epic, xoá file này và tạo mới cho Epic tiếp theo.
 
 ## Trạng thái tổng quan
-- **Epic hiện tại:** Epic 0 — Thiết lập Git, Agent Harness (`L4`), rà soát Skill & quy trình làm việc.
-- **Đích đến:** Repo sẵn sàng code `v1.0` tiết kiệm token, đạt chuẩn `npx harness-score` và chốt bảng Skill giữ/bỏ.
+- **Epic hiện tại:** Epic 1 — Xây dựng trọn bộ luồng chạy thật `v1.0` (Schema → `pose_bank/` → Kaggle ComfyUI → Compositor v1.0 → Web Reviewer Level 2).
+- **Nguồn kiến trúc:** [SPEC.md](SPEC.md)
 
 ## Checklist
-- [x] Chốt kiến trúc tổng thể `SPEC.md` (`v1.0`, 11/11 quyết định)
-- [x] Khởi tạo Git local & gắn remote `https://github.com/TLV1335/MangaForce.git`
-- [x] Tạo `WORKPLAN.md` theo quy tắc 1 file / 1 Epic
-- [x] Nghiên cứu Agent Harness & tạo hướng dẫn `HARNESS_SETUP.md` (cho model nhẹ Hydrogen/Flash)
-- [x] Thiết lập bộ khung Harness (`AGENTS.md`, scoped rules, skills, commands, subagents, hooks, sensors, CI, hygiene)
-- [x] Tự chấm điểm Harness bằng `npx -y harness-score .` → **105/105 (100%) · L4 (Self-correcting)**
-- [x] Tổng hợp & chuẩn hóa bảng Skill giữ/bỏ tại `docs/SKILLS_AUDIT.md`
-- [x] Viết đề xuất cải thiện sau setup tại `docs/IMPROVEMENTS.md`
-- [x] Chốt chính thức Rule phân chia Workflow bắt buộc / không bắt buộc & Multi-Brain tại `.agents/rules/00-workflows.md`
-- [x] Đóng gói skill nội bộ `comfyui-kaggle-ops` + `sync_kaggle_dataset.py` + `auto_qa.py` + Golden Visual Regression test
-- [x] Sẵn sàng commit & push lên `origin/main`
+- [ ] **Phase 1 — Core Schema, Skill & Plugin Packaging:** Cập nhật `schemas/storyboard.schema.json` (hỗ trợ khung chéo & 4 kiểu bong bóng), thêm `schemas/character_registry.schema.json`, nâng cấp `manga-storyboard` hỗ trợ auto-bootstrap `.mangaforge/characters/registry.json`.
+- [ ] **Phase 2 — Kho `pose_bank/` (30 mẫu COCO-18):** Viết `scripts/generate_pose_bank.py` sinh tự động 30 ảnh xương OpenPose COCO-18 (10 đời thường, 10 hành động, 10 thân mật 2 người) + `pose_bank/pose_index.json`.
+- [ ] **Phase 3 — Kaggle Worker & ComfyUI Client:** Tạo `kaggle/comfy_tunnel.ipynb` (Dataset symlink + HF fallback + Cloudflare/ngrok), `workflows/manga_panel_api.json`, `workflows/oc_ref_api.json`, nâng cấp `scripts/comfy_client.py` và thêm `scripts/generate_char_ref.py`.
+- [ ] **Phase 4 — Manga Page Compositor v1.0:** Nâng cấp `scripts/manga_compositor.py` (khung cắt chéo, 4 kiểu bong bóng + đuôi chỉ hướng, font Việt hóa, chuẩn hóa mực B&W, xuất PDF/CBZ).
+- [ ] **Phase 5 — Web Reviewer Level 2:** Dựng `scripts/reviewer_server.py` + `web/reviewer.html` hỗ trợ kéo-thả bong bóng/đuôi và re-roll ô trực tiếp gọi Kaggle.
