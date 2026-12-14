@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MangaStoryboard",
+  "type": "object",
+  "required": ["chapter_id", "reading_order", "pages"],
+  "properties": {
+    "chapter_id": { "type": "string" },
+    "reading_order": { "type": "string", "enum": ["rtl", "ltr"] },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["page_number", "layout", "panels"],
+        "properties": {
+          "page_number": { "type": "integer" },
+          "layout": { "type": "string", "enum": ["2x2", "top_wide_2_bottom", "3_rows_action", "4_panel_climax"] },
+          "panels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["panel_id", "box", "prompt_tags", "characters"],
+              "properties": {
+                "panel_id": { "type": "string" },
+                "box": {
+                  "type": "array",
+                  "items": { "type": "number" },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[x_pct, y_pct, w_pct, h_pct] normalized 0.0-1.0"
+                },
+                "camera": { "type": "string" },
+                "pose_id": { "type": "string" },
+                "characters": { "type": "array", "items": { "type": "string" } },
+                "prompt_tags": { "type": "string" },
+                "sfx": { "type": "string" },
+                "speedlines": { "type": "boolean" },
+                "speech_bubbles": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["speaker", "text", "pos"],
+                    "properties": {
+                      "speaker": { "type": "string" },
+                      "text": { "type": "string" },
+                      "pos": { "type": "string", "enum": ["top_right", "top_left", "bottom_right", "bottom_left"] }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

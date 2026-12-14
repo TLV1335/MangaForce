@@ -1,0 +1,15 @@
+{
+  "name": "mangaforge",
+  "displayName": "MangaForge",
+  "version": "0.1.0",
+  "description": "Convert webnovel chapters into formatted black-and-white Japanese manga pages using Kaggle ComfyUI and a local Pillow compositor.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TLV1335/MangaForce.git"
+  },
+  "suggestedPrompts": [
+    "Tạo truyện chương 1",
+    "Chạy kiểm tra harness và toàn bộ test",
+    "Ghép thử trang mẫu bằng chế độ --mock"
+  ]
+}

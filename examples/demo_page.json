@@ -1,0 +1,80 @@
+{
+  "chapter_id": "demo_ch18_breakout",
+  "reading_order": "rtl",
+  "pages": [
+    {
+      "page_number": 1,
+      "layout": "4_panel_climax",
+      "panels": [
+        {
+          "panel_id": "p01_01",
+          "box": [0.0, 0.0, 1.0, 0.30],
+          "camera": "wide_establishing",
+          "pose_id": "stand_mist_waterfall",
+          "characters": ["hieu_titan_mk2", "hyuga_hinata"],
+          "prompt_tags": "monochrome, manga, screentone, misty waterfall, two silhouettes facing ambush",
+          "sfx": "ÀOOOO...",
+          "speedlines": false,
+          "speech_bubbles": [
+            {
+              "speaker": "Kakashi",
+              "text": "Kẻ xâm nhập kia! Bỏ Hinata xuống ngay lập tức!",
+              "pos": "top_left"
+            }
+          ]
+        },
+        {
+          "panel_id": "p01_02",
+          "box": [0.52, 0.32, 0.48, 0.32],
+          "camera": "close_up",
+          "pose_id": "byakugan_whisper",
+          "characters": ["hyuga_hinata"],
+          "prompt_tags": "monochrome, manga, close up face, byakugan veins, calm smile, whispering",
+          "sfx": "",
+          "speedlines": false,
+          "speech_bubbles": [
+            {
+              "speaker": "Hinata",
+              "text": "Anh Hiếu... bên trái có ba tên ẩn dưới nước!",
+              "pos": "top_right"
+            }
+          ]
+        },
+        {
+          "panel_id": "p01_03",
+          "box": [0.0, 0.32, 0.50, 0.32],
+          "camera": "low_angle",
+          "pose_id": "raikiri_dodge_lean",
+          "characters": ["hieu_titan_mk2"],
+          "prompt_tags": "monochrome, manga, dynamic dodge, lightning blade miss by inches, glowing visor",
+          "sfx": "XOẸT!!",
+          "speedlines": true,
+          "speech_bubbles": [
+            {
+              "speaker": "Hiếu",
+              "text": "Làm tốt lắm, vợ yêu.",
+              "pos": "bottom_left"
+            }
+          ]
+        },
+        {
+          "panel_id": "p01_04",
+          "box": [0.0, 0.66, 1.0, 0.34],
+          "camera": "wide_action",
+          "pose_id": "silver_portal_exit",
+          "characters": ["hieu_titan_mk2", "hyuga_hinata"],
+          "prompt_tags": "monochrome, manga, screentone, silver swirling space portal, holding hands",
+          "sfx": "VÙUUU!!",
+          "speedlines": true,
+          "speech_bubbles": [
+            {
+              "speaker": "Hiếu",
+              "text": "Đi thôi Hinata — về nhà thật sự của chúng ta nào.",
+              "pos": "top_right"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

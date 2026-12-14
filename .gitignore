@@ -1,0 +1,20 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Python Virtualenv & Caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Project Outputs & Local Artifacts
+out/
+.mangaforge/
+sample_illustration.jpg
+
+# OS
+.DS_Store
