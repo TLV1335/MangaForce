@@ -11,13 +11,19 @@ ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_FILE = ROOT / "tests" / "golden" / "demo_page_01_golden.json"
 
 
+def _get_pixels(img: Image.Image) -> list[int]:
+    if hasattr(img, "get_flattened_data"):
+        return list(img.get_flattened_data())
+    return list(img.getdata())  # type: ignore[arg-type]
+
+
 def compute_visual_fingerprint(img: Image.Image) -> dict[str, object]:
     """Compute a resolution- and font-tolerant 16x16 grayscale fingerprint + ink ratio."""
     gray = img.convert("L")
     small = gray.resize((16, 16), Image.Resampling.LANCZOS)
-    grid = list(small.getdata())
+    grid = _get_pixels(small)
     total = img.width * img.height
-    dark_pixels = sum(1 for px in gray.getdata() if px < 128)
+    dark_pixels = sum(1 for px in _get_pixels(gray) if px < 128)
     return {
         "width": img.width,
         "height": img.height,
@@ -72,5 +78,5 @@ def test_vietnamese_long_dialogue_never_overflows_narrow_panel() -> None:
 
     # Verify dark text ink actually rendered inside the bubble
     crop = canvas.crop((bx0 + 6, by0 + 6, bx1 - 6, by1 - 6)).convert("L")
-    dark_ink = sum(1 for px in crop.getdata() if px < 80)
+    dark_ink = sum(1 for px in _get_pixels(crop) if px < 80)
     assert dark_ink > 20
