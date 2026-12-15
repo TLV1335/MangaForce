@@ -32,8 +32,9 @@ else:
         import comfy_client
         import manga_compositor
 
-ROOT = Path(__file__).resolve().parents[1]
-REVIEWER_HTML_PATH = ROOT / "web" / "reviewer.html"
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+ROOT = PLUGIN_ROOT
+REVIEWER_HTML_PATH = PLUGIN_ROOT / "web" / "reviewer.html"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
@@ -293,7 +294,7 @@ def _safe_page_path(pages_dir: Path, raw_path: str) -> tuple[Path | None, int]:
 
 
 def _resolve_pose_index(workspace_dir: Path) -> dict[str, Any]:
-    for base in (workspace_dir, ROOT):
+    for base in (workspace_dir, PLUGIN_ROOT):
         candidate = base / "pose_bank" / "pose_index.json"
         if candidate.is_file():
             data = json.loads(candidate.read_text(encoding="utf-8"))
@@ -572,7 +573,7 @@ def create_server(
         if isinstance(comfy_server, str) and comfy_server
         else None,
         registry_path=Path(registry_path) if registry_path is not None else None,
-        workspace_dir=Path(workspace_dir) if workspace_dir is not None else Path("."),
+        workspace_dir=Path(workspace_dir).resolve() if workspace_dir is not None else Path.cwd(),
     )
 
     if sb_path.is_file():
@@ -637,23 +638,52 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_user_path(path: Path, base_dir: Path) -> Path:
+    return path if path.is_absolute() else (base_dir / path).resolve()
+
+
+def _resolve_input_path(path: Path, workspace_dir: Path) -> Path:
+    if path.is_absolute():
+        return path
+    ws_candidate = (workspace_dir / path).resolve()
+    if ws_candidate.exists():
+        return ws_candidate
+    cwd_candidate = (Path.cwd() / path).resolve()
+    if cwd_candidate.exists():
+        return cwd_candidate
+    return ws_candidate
+
+
 def main() -> None:
     """CLI entry point for MangaForge Web Reviewer."""
     args = _build_parser().parse_args()
-    sb_dir = args.storyboard.parent
-    panels_dir = args.panels_dir if args.panels_dir is not None else sb_dir / "panels"
-    pages_dir = args.pages_dir if args.pages_dir is not None else sb_dir / "pages"
+    workspace_dir = _resolve_user_path(args.workspace, Path.cwd())
+    storyboard_path = _resolve_input_path(args.storyboard, workspace_dir)
+    sb_dir = storyboard_path.parent
+    panels_dir = (
+        _resolve_user_path(args.panels_dir, workspace_dir)
+        if args.panels_dir is not None
+        else sb_dir / "panels"
+    )
+    pages_dir = (
+        _resolve_user_path(args.pages_dir, workspace_dir)
+        if args.pages_dir is not None
+        else sb_dir / "pages"
+    )
+    registry_path = (
+        _resolve_input_path(args.registry, workspace_dir) if args.registry is not None else None
+    )
 
     server = create_server(
-        storyboard_path=args.storyboard,
+        storyboard_path=storyboard_path,
         panels_dir=panels_dir,
         pages_dir=pages_dir,
         host=args.host,
         port=args.port,
         mock=args.mock,
         comfy_server=args.comfy_server,
-        registry_path=args.registry,
-        workspace_dir=args.workspace,
+        registry_path=registry_path,
+        workspace_dir=workspace_dir,
     )
     bound_host, bound_port = server.server_address[:2]
     host_display = bound_host.decode("utf-8") if isinstance(bound_host, bytes) else bound_host

@@ -16,7 +16,8 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+ROOT = PLUGIN_ROOT
 PAGE_W, PAGE_H = 1600, 2260
 MARGIN = 60
 BORDER_W = 6
@@ -25,7 +26,7 @@ FontType = ImageFont.FreeTypeFont | ImageFont.ImageFont
 
 
 def load_font(size: int) -> FontType:
-    """Load a Vietnamese-capable comic font from ROOT/fonts or system fallback."""
+    """Load a Vietnamese-capable comic font from PLUGIN_ROOT/fonts or system fallback."""
     fonts_dir = ROOT / "fonts"
     if fonts_dir.is_dir():
         font_files = sorted(
@@ -459,6 +460,26 @@ def export_cbz(page_paths: list[Path], out_cbz: Path) -> Path:
     return out_cbz
 
 
+def _resolve_user_path(raw: str | Path, base_dir: Path) -> Path:
+    path = Path(raw)
+    return path if path.is_absolute() else (base_dir / path).resolve()
+
+
+def _resolve_input_path(raw: str | Path, workspace_dir: Path | None) -> Path:
+    path = Path(raw)
+    if path.is_absolute():
+        return path
+    if workspace_dir is not None:
+        ws_candidate = (workspace_dir / path).resolve()
+        if ws_candidate.exists():
+            return ws_candidate
+        cwd_candidate = (Path.cwd() / path).resolve()
+        if cwd_candidate.exists():
+            return cwd_candidate
+        return ws_candidate
+    return (Path.cwd() / path).resolve()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compose manga pages from storyboard JSON.")
     parser.add_argument("storyboard", help="Path to storyboard JSON")
@@ -468,6 +489,12 @@ def main() -> None:
         help="Directory containing rendered panel PNGs",
     )
     parser.add_argument("--out-dir", default="out", help="Output directory for composed pages")
+    parser.add_argument(
+        "--workspace",
+        type=Path,
+        default=None,
+        help="Optional story workspace directory (defaults to current working directory)",
+    )
     parser.add_argument(
         "--mock",
         action="store_true",
@@ -490,9 +517,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    sb = json.loads(Path(args.storyboard).read_text(encoding="utf-8"))
-    panels_dir = ROOT / args.panels_dir
-    out_dir = ROOT / args.out_dir
+    workspace_dir = (
+        _resolve_user_path(args.workspace, Path.cwd()) if args.workspace is not None else None
+    )
+    base_dir = workspace_dir if workspace_dir is not None else Path.cwd()
+    storyboard_path = _resolve_input_path(args.storyboard, workspace_dir)
+    sb = json.loads(storyboard_path.read_text(encoding="utf-8"))
+    panels_dir = _resolve_user_path(args.panels_dir, base_dir)
+    out_dir = _resolve_user_path(args.out_dir, base_dir)
 
     page_paths: list[Path] = []
     for page in sb.get("pages", []):

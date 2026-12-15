@@ -23,7 +23,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+ROOT = PLUGIN_ROOT
 PAGE_W = 1600
 PAGE_H = 2260
 MANGA_STYLE_TAGS: tuple[str, ...] = ("monochrome", "greyscale", "manga", "ink", "screentone")
@@ -52,17 +53,17 @@ def resolve_workflow_path(workflow: str | Path) -> Path:
     candidate = Path(workflow)
     if candidate.is_file():
         return candidate
-    root_candidate = ROOT / candidate
+    root_candidate = PLUGIN_ROOT / candidate
     if root_candidate.is_file():
         return root_candidate
     return candidate
 
 
 def resolve_pose_path(pose_id: str, workspace_dir: Path) -> Path | None:
-    """Locate pose skeleton PNG in workspace pose_bank or global ROOT/pose_bank."""
+    """Locate pose skeleton PNG in workspace pose_bank or global PLUGIN_ROOT/pose_bank."""
     if not pose_id:
         return None
-    for base in (workspace_dir, ROOT):
+    for base in (workspace_dir, PLUGIN_ROOT):
         candidate = base / "pose_bank" / f"{pose_id}.png"
         if candidate.is_file():
             return candidate
@@ -432,7 +433,7 @@ def _load_registry(registry_path: Path | None, workspace_dir: Path) -> dict[str,
 def render_storyboard(
     storyboard_path: Path,
     server_url: str,
-    workflow_path: Path = ROOT / "workflows" / "manga_panel_api.json",
+    workflow_path: Path = PLUGIN_ROOT / "workflows" / "manga_panel_api.json",
     registry_path: Path | None = None,
     workspace_dir: Path = Path("."),
     out_dir: Path = Path("out/panels"),
@@ -581,16 +582,43 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_user_path(path: Path, base_dir: Path) -> Path:
+    return path if path.is_absolute() else (base_dir / path).resolve()
+
+
+def _resolve_input_path(path: Path, workspace_dir: Path) -> Path:
+    if path.is_absolute():
+        return path
+    ws_candidate = (workspace_dir / path).resolve()
+    if ws_candidate.exists():
+        return ws_candidate
+    cwd_candidate = (Path.cwd() / path).resolve()
+    if cwd_candidate.exists():
+        return cwd_candidate
+    return ws_candidate
+
+
 def main() -> None:
     """CLI entry point for MangaForge ComfyUI client."""
     args = _build_parser().parse_args()
+    workspace_dir = _resolve_user_path(args.workspace, Path.cwd())
+    storyboard_path = _resolve_input_path(args.storyboard, workspace_dir)
+    registry_path = (
+        _resolve_input_path(args.registry, workspace_dir) if args.registry is not None else None
+    )
+    out_dir = _resolve_user_path(args.out_dir, workspace_dir)
+    wf_candidate = (
+        args.workflow
+        if args.workflow.is_absolute() or not (workspace_dir / args.workflow).is_file()
+        else (workspace_dir / args.workflow).resolve()
+    )
     render_storyboard(
-        storyboard_path=args.storyboard,
+        storyboard_path=storyboard_path,
         server_url=args.server,
-        workflow_path=args.workflow,
-        registry_path=args.registry,
-        workspace_dir=args.workspace,
-        out_dir=args.out_dir,
+        workflow_path=wf_candidate,
+        registry_path=registry_path,
+        workspace_dir=workspace_dir,
+        out_dir=out_dir,
         panel_id_filter=args.panel_id,
         seed_override=args.seed,
         dry_run=args.dry_run,
