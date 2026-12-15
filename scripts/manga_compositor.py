@@ -102,18 +102,19 @@ def _fit_bubble_text(
     text: str,
     max_bw: int,
     max_bh: int,
-    extra_pad: int = 0,
+    extra_pad_x: int = 0,
+    extra_pad_y: int = 0,
 ) -> tuple[FontType, str, int, int, int, int]:
     """Select largest font size and wrap width that fits within max_bw x max_bh."""
     chosen_font = load_font(16)
     chosen_wrapped = text
-    pad_x, pad_y = 22 + extra_pad, 18 + extra_pad
+    pad_x, pad_y = 22 + extra_pad_x, 18 + extra_pad_y
     bw, bh = max_bw, max_bh
 
     for font_size in range(26, 12, -2):
         font = load_font(font_size)
-        p_x = max(14, int(font_size * 0.9)) + extra_pad
-        p_y = max(12, int(font_size * 0.75)) + extra_pad
+        p_x = max(14, int(font_size * 0.9)) + extra_pad_x
+        p_y = max(12, int(font_size * 0.75)) + extra_pad_y
         fitted = False
         for wrap_w in (22, 18, 15, 12):
             wrapped = textwrap.fill(text, width=wrap_w)
@@ -130,6 +131,34 @@ def _fit_bubble_text(
             break
 
     return chosen_font, chosen_wrapped, pad_x, pad_y, bw, bh
+
+
+def _bubble_edge_distance(bw: float, bh: float, ux: float, uy: float) -> float:
+    """Distance from bubble center to bounding box edge along unit ray (ux, uy)."""
+    t_x = (bw / 2.0) / abs(ux) if abs(ux) > 1e-6 else float("inf")
+    t_y = (bh / 2.0) / abs(uy) if abs(uy) > 1e-6 else float("inf")
+    return min(t_x, t_y)
+
+
+def _shorten_speech_tail(
+    bx0: int,
+    by0: int,
+    bx1: int,
+    by1: int,
+    tail_pt: tuple[int, int],
+) -> tuple[float, float]:
+    """Shorten speech pointer tail to 60% from bubble edge toward tail_pt, capped at 95px."""
+    cx = (bx0 + bx1) / 2.0
+    cy = (by0 + by1) / 2.0
+    vx, vy = tail_pt[0] - cx, tail_pt[1] - cy
+    dist = math.hypot(vx, vy)
+    if dist <= 1.0:
+        return (float(tail_pt[0]), float(tail_pt[1]))
+    ux, uy = vx / dist, vy / dist
+    t_edge = _bubble_edge_distance(float(bx1 - bx0), float(by1 - by0), ux, uy)
+    edge_to_tail = max(0.0, dist - t_edge)
+    tail_len = min(95.0, edge_to_tail * 0.60)
+    return (cx + ux * (t_edge + tail_len), cy + uy * (t_edge + tail_len))
 
 
 def _draw_speech_shape(
@@ -159,14 +188,15 @@ def _draw_speech_shape(
 
     ux, uy = vx / dist, vy / dist
     px_u, py_u = -uy, ux
+    short_tail = _shorten_speech_tail(bx0, by0, bx1, by1, tail_pt)
     base_x = cx + ux * ((bx1 - bx0) * 0.2)
     base_y = cy + uy * ((by1 - by0) * 0.2)
     half_w = max(8.0, min(16.0, min(bx1 - bx0, by1 - by0) * 0.16))
     b1 = (base_x + px_u * half_w, base_y + py_u * half_w)
     b2 = (base_x - px_u * half_w, base_y - py_u * half_w)
 
-    draw.polygon([b1, tail_pt, b2], fill=(255, 255, 255))
-    draw.line([b1, tail_pt, b2], fill=(15, 15, 15), width=4, joint="curve")
+    draw.polygon([b1, short_tail, b2], fill=(255, 255, 255))
+    draw.line([b1, short_tail, b2], fill=(15, 15, 15), width=4, joint="curve")
     draw.rounded_rectangle(
         [bx0, by0, bx1, by1], radius=radius, fill=(255, 255, 255), outline=(15, 15, 15), width=4
     )
@@ -174,7 +204,10 @@ def _draw_speech_shape(
     inner_hw = max(3.0, half_w - 4.0)
     ib1 = (base_x + px_u * inner_hw, base_y + py_u * inner_hw)
     ib2 = (base_x - px_u * inner_hw, base_y - py_u * inner_hw)
-    itip = (tail_pt[0] - ux * 6.0, tail_pt[1] - uy * 6.0)
+    t_edge = _bubble_edge_distance(float(bx1 - bx0), float(by1 - by0), ux, uy)
+    tail_len = max(0.0, math.hypot(short_tail[0] - cx, short_tail[1] - cy) - t_edge)
+    inset = min(6.0, tail_len * 0.5)
+    itip = (short_tail[0] - ux * inset, short_tail[1] - uy * inset)
     draw.polygon([ib1, itip, ib2], fill=(255, 255, 255))
 
 
@@ -224,9 +257,7 @@ def _draw_thought_shape(
         dist = math.hypot(vx, vy)
         if dist > 1.0:
             ux, uy = vx / dist, vy / dist
-            t_x = (bw / 2.0) / abs(ux) if abs(ux) > 1e-6 else float("inf")
-            t_y = (bh / 2.0) / abs(uy) if abs(uy) > 1e-6 else float("inf")
-            t_edge = min(t_x, t_y)
+            t_edge = _bubble_edge_distance(float(bw), float(bh), ux, uy)
             sx = cx + ux * (t_edge + 6.0)
             sy = cy + uy * (t_edge + 6.0)
             for frac, dot_r in ((0.25, 8), (0.60, 6), (0.92, 4)):
@@ -285,9 +316,14 @@ def draw_speech_bubble(
     if bubble_type not in {"speech", "thought", "shout", "narration"}:
         bubble_type = "speech"
 
-    extra_pad = 10 if bubble_type in {"shout", "thought"} else 0
+    if bubble_type == "shout":
+        extra_pad_x, extra_pad_y = 24, 20
+    elif bubble_type == "thought":
+        extra_pad_x, extra_pad_y = 10, 10
+    else:
+        extra_pad_x, extra_pad_y = 0, 0
     chosen_font, chosen_wrapped, pad_x, pad_y, bw, bh = _fit_bubble_text(
-        draw, text, max_bw, max_bh, extra_pad=extra_pad
+        draw, text, max_bw, max_bh, extra_pad_x=extra_pad_x, extra_pad_y=extra_pad_y
     )
 
     bw = min(bw, max(1, pw - 16))

@@ -82,6 +82,30 @@
                       "tail_y": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
                     }
                   }
+                },
+                "regions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["area", "prompt_tags"],
+                    "properties": {
+                      "area": {
+                        "type": "array",
+                        "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                        "minItems": 4,
+                        "maxItems": 4,
+                        "description": "[x_pct, y_pct, w_pct, h_pct] normalized 0.0-1.0"
+                      },
+                      "characters": { "type": "array", "items": { "type": "string" } },
+                      "prompt_tags": { "type": "string" },
+                      "strength": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 2.0,
+                        "default": 1.0
+                      }
+                    }
+                  }
                 }
               }
             }

@@ -52,6 +52,47 @@ def _validate_bubble(
     return errors
 
 
+def _validate_region(
+    region: Any,
+    region_schema: dict[str, Any],
+    prefix: str,
+) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(region, dict):
+        return [f"{prefix}: region must be an object"]
+
+    for req in region_schema["required"]:
+        if req not in region:
+            errors.append(f"{prefix}: missing required field '{req}'")
+
+    if "area" in region:
+        area = region["area"]
+        if (
+            not isinstance(area, list)
+            or len(area) != 4
+            or not all(_is_norm_number(v) for v in area)
+        ):
+            errors.append(f"{prefix}.area: must be 4 numbers in 0.0..1.0")
+
+    if "prompt_tags" in region and not isinstance(region["prompt_tags"], str):
+        errors.append(f"{prefix}.prompt_tags: must be a string")
+
+    if "characters" in region:
+        chars = region["characters"]
+        if not isinstance(chars, list) or not all(isinstance(c, str) for c in chars):
+            errors.append(f"{prefix}.characters: must be an array of strings")
+
+    if "strength" in region:
+        strength = region["strength"]
+        if (
+            isinstance(strength, bool)
+            or not isinstance(strength, (int, float))
+            or not (0.0 <= strength <= 2.0)
+        ):
+            errors.append(f"{prefix}.strength: must be a number in 0.0..2.0")
+    return errors
+
+
 def _validate_panel(
     panel: Any,
     panel_schema: dict[str, Any],
@@ -111,6 +152,15 @@ def _validate_panel(
         else:
             for idx, bubble in enumerate(bubbles):
                 errors.extend(_validate_bubble(bubble, bubble_schema, f"{prefix}.bubbles[{idx}]"))
+
+    if "regions" in panel:
+        regions = panel["regions"]
+        region_schema = p_props["regions"]["items"]
+        if not isinstance(regions, list):
+            errors.append(f"{prefix}.regions: must be an array")
+        else:
+            for idx, region in enumerate(regions):
+                errors.extend(_validate_region(region, region_schema, f"{prefix}.regions[{idx}]"))
 
     return errors
 
@@ -268,6 +318,19 @@ def test_storyboard_schema_structure() -> None:
         assert bubble_props[coord]["minimum"] == 0.0
         assert bubble_props[coord]["maximum"] == 1.0
 
+    region_schema = panel_props["regions"]["items"]
+    assert set(region_schema["required"]) == {"area", "prompt_tags"}
+    region_props = region_schema["properties"]
+    assert region_props["area"]["minItems"] == 4
+    assert region_props["area"]["maxItems"] == 4
+    assert region_props["area"]["items"]["minimum"] == 0.0
+    assert region_props["area"]["items"]["maximum"] == 1.0
+    assert region_props["characters"]["type"] == "array"
+    assert region_props["prompt_tags"]["type"] == "string"
+    assert region_props["strength"]["minimum"] == 0.0
+    assert region_props["strength"]["maximum"] == 2.0
+    assert region_props["strength"]["default"] == 1.0
+
 
 def test_character_registry_schema_structure() -> None:
     schema = _load_json(REGISTRY_SCHEMA_PATH)
@@ -379,6 +442,79 @@ def test_storyboard_v1_features_and_invalid_cases() -> None:
     assert any(".pos" in e for e in errors)
     assert any(".type" in e for e in errors)
     assert any(".x" in e for e in errors)
+
+
+def test_storyboard_regions_valid_and_invalid() -> None:
+    schema = _load_json(STORYBOARD_SCHEMA_PATH)
+    valid_payload = {
+        "chapter_id": "ch_regions",
+        "reading_order": "rtl",
+        "pages": [
+            {
+                "page_number": 1,
+                "layout": "2x2",
+                "panels": [
+                    {
+                        "panel_id": "p01_01",
+                        "box": [0.0, 0.0, 1.0, 0.5],
+                        "characters": ["hieu_titan_mk2", "hyuga_hinata"],
+                        "prompt_tags": "rooftop standoff",
+                        "regions": [
+                            {
+                                "area": [0.0, 0.0, 0.5, 1.0],
+                                "characters": ["hieu_titan_mk2"],
+                                "prompt_tags": "1boy, glowing visor",
+                                "strength": 1.2,
+                            },
+                            {
+                                "area": [0.5, 0.0, 0.5, 1.0],
+                                "prompt_tags": "moonlit sky, rooftop railing",
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    assert validate_storyboard(valid_payload, schema) == []
+
+    invalid_payload = {
+        "chapter_id": "ch_regions_bad",
+        "reading_order": "rtl",
+        "pages": [
+            {
+                "page_number": 1,
+                "layout": "2x2",
+                "panels": [
+                    {
+                        "panel_id": "p01_01",
+                        "box": [0.0, 0.0, 1.0, 0.5],
+                        "characters": [],
+                        "prompt_tags": "rooftop",
+                        "regions": [
+                            {
+                                "area": [0.0, 0.0, 1.5],
+                                "characters": [123],
+                                "prompt_tags": 42,
+                                "strength": 2.5,
+                            },
+                            {
+                                "strength": True,
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    errors = validate_storyboard(invalid_payload, schema)
+    assert any("regions[0].area" in e for e in errors)
+    assert any("regions[0].characters" in e for e in errors)
+    assert any("regions[0].prompt_tags" in e for e in errors)
+    assert any("regions[0].strength" in e for e in errors)
+    assert any("regions[1]: missing required field 'area'" in e for e in errors)
+    assert any("regions[1]: missing required field 'prompt_tags'" in e for e in errors)
+    assert any("regions[1].strength" in e for e in errors)
 
 
 def test_character_registry_valid_and_invalid_cases() -> None:

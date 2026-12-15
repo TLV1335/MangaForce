@@ -27,16 +27,19 @@ ROOT = PLUGIN_ROOT
 PAGE_W = 1600
 PAGE_H = 2260
 MANGA_STYLE_TAGS: tuple[str, ...] = (
+    "masterpiece",
+    "best quality",
     "monochrome",
     "greyscale",
     "manga",
-    "ink",
     "screentone",
     "clean lineart",
 )
-DEFAULT_NEGATIVE_PROMPT = (
-    "color, 3d, photorealistic, blurry, bad anatomy, extra limbs, watermark, text"
+DEFAULT_NEGATIVE_BASE = (
+    "color, 3d, photorealistic, blurry, bad anatomy, extra limbs, watermark, text, "
+    "sketch, messy, ink wash, watercolor, dark blob"
 )
+DEFAULT_NEGATIVE_PROMPT = DEFAULT_NEGATIVE_BASE
 TRANSIENT_HTTP_CODES = frozenset({502, 503, 504})
 
 
@@ -107,6 +110,46 @@ def ensure_manga_style_tags(prompt: str) -> str:
     return merge_tags(*missing, prompt) if missing else merge_tags(prompt)
 
 
+def _expand_characters(
+    char_ids: list[str],
+    tags: str,
+    registry: dict[str, Any] | None,
+) -> list[str]:
+    """Expand character IDs against registry.json with multi-character tag filtering."""
+    if registry is None:
+        return list(char_ids)
+    char_map = registry.get("characters", {}) if isinstance(registry, dict) else {}
+    is_multi_char = len(char_ids) >= 2
+    tag_keys = {tag.lower() for tag in _split_tags(tags)}
+    expanded_chars: list[str] = []
+    for cid in char_ids:
+        entry = char_map.get(cid) if isinstance(char_map, dict) else None
+        if isinstance(entry, dict):
+            kind = str(entry.get("kind", "")).lower()
+            if kind == "anime_tag":
+                groups = [
+                    str(entry.get("danbooru_tag", "")),
+                    str(entry.get("prompt_tags", "")),
+                ]
+                if not is_multi_char:
+                    groups.append(str(entry.get("appearance_tags", "")))
+                expanded = merge_tags(*groups)
+            else:
+                raw_appearance = str(entry.get("appearance_tags", "")).strip()
+                filtered_appearance = ", ".join(
+                    tag for tag in _split_tags(raw_appearance) if tag.lower() not in tag_keys
+                )
+                expanded = merge_tags(
+                    str(entry.get("danbooru_tag", "")),
+                    str(entry.get("prompt_tags", "")),
+                    filtered_appearance,
+                )
+            expanded_chars.append(expanded if expanded else cid)
+        else:
+            expanded_chars.append(cid)
+    return expanded_chars
+
+
 def build_panel_prompt(
     panel: dict[str, Any],
     registry: dict[str, Any] | None = None,
@@ -124,37 +167,8 @@ def build_panel_prompt(
             return merge_tags(base, "nsfw")
         return base
 
-    char_map = registry.get("characters", {}) if isinstance(registry, dict) else {}
     panel_chars = [str(raw_id) for raw_id in panel.get("characters", [])]
-    is_multi_char = len(panel_chars) >= 2
-    panel_tag_keys = {tag.lower() for tag in _split_tags(tags)}
-    expanded_chars: list[str] = []
-    for cid in panel_chars:
-        entry = char_map.get(cid) if isinstance(char_map, dict) else None
-        if isinstance(entry, dict):
-            kind = str(entry.get("kind", "")).lower()
-            if kind == "anime_tag":
-                groups = [
-                    str(entry.get("danbooru_tag", "")),
-                    str(entry.get("prompt_tags", "")),
-                ]
-                if not is_multi_char:
-                    groups.append(str(entry.get("appearance_tags", "")))
-                expanded = merge_tags(*groups)
-            else:
-                raw_appearance = str(entry.get("appearance_tags", "")).strip()
-                filtered_appearance = ", ".join(
-                    tag for tag in _split_tags(raw_appearance) if tag.lower() not in panel_tag_keys
-                )
-                expanded = merge_tags(
-                    str(entry.get("danbooru_tag", "")),
-                    str(entry.get("prompt_tags", "")),
-                    filtered_appearance,
-                )
-            expanded_chars.append(expanded if expanded else cid)
-        else:
-            expanded_chars.append(cid)
-
+    expanded_chars = _expand_characters(panel_chars, tags, registry)
     combined = merge_tags(*expanded_chars, cam, tags)
     styled = ensure_manga_style_tags(combined)
     if effective_rating == "nsfw":
@@ -162,9 +176,20 @@ def build_panel_prompt(
     return styled
 
 
+def build_region_prompt(
+    region: dict[str, Any],
+    registry: dict[str, Any] | None = None,
+) -> str:
+    """Compile a region prompt expanding only that region's characters + tags + manga style."""
+    region_chars = list(dict.fromkeys(str(raw_id) for raw_id in region.get("characters", [])))
+    tags = str(region.get("prompt_tags", "")).strip()
+    expanded_chars = _expand_characters(region_chars, tags, registry)
+    return ensure_manga_style_tags(merge_tags(*expanded_chars, tags))
+
+
 def build_negative_prompt(
     panel: dict[str, Any],
-    default_negative: str = DEFAULT_NEGATIVE_PROMPT,
+    default_negative: str = DEFAULT_NEGATIVE_BASE,
     content_rating: str = "sfw",
 ) -> str:
     """Build negative prompt from workflow defaults, panel overrides, and content rating."""
@@ -306,6 +331,132 @@ def upload_image(server_url: str, image_path: Path, subfolder: str = "") -> str:
     return str(data["name"])
 
 
+def is_vpred_workflow(workflow: dict[str, Any]) -> bool:
+    """Return True when any node uses ModelSamplingDiscrete with v_prediction sampling."""
+    for node in workflow.values():
+        if not isinstance(node, dict):
+            continue
+        if node.get("class_type") != "ModelSamplingDiscrete":
+            continue
+        inputs = node.get("inputs")
+        if isinstance(inputs, dict) and inputs.get("sampling") == "v_prediction":
+            return True
+    return False
+
+
+def _bypass_eps_adapters(wf: dict[str, Any]) -> None:
+    """Bypass SDXL-1.0 eps ControlNet (5..7) and IP-Adapter (8..11) on a bound workflow."""
+    for node_id in ("5", "6", "7", "8", "9", "10", "11"):
+        wf.pop(node_id, None)
+    model_src = "18" if "18" in wf else ("17" if "17" in wf else "1")
+    for target_id in ("12", "15"):
+        node = wf.get(target_id)
+        if isinstance(node, dict) and isinstance(node.get("inputs"), dict):
+            node["inputs"]["model"] = [model_src, 0]
+            node["inputs"]["positive"] = ["2", 0]
+            node["inputs"]["negative"] = ["3", 0]
+
+
+def _snap_region_coords(
+    area: list[float] | tuple[float, ...],
+    width: int,
+    height: int,
+) -> tuple[int, int, int, int]:
+    """Convert normalized [x, y, w, h] into multiples-of-8 pixel bounds (>=64, within canvas)."""
+
+    def _snap8(val: float) -> int:
+        return int(round(val / 8.0)) * 8
+
+    def _clamp_axis(pos_norm: float, size_norm: float, limit: int) -> tuple[int, int]:
+        limit8 = max(8, (limit // 8) * 8)
+        min_size = min(64, limit8)
+        p_norm = min(max(float(pos_norm), 0.0), 1.0)
+        s_norm = min(max(float(size_norm), 0.0), 1.0)
+        size = max(min_size, min(_snap8(s_norm * limit), limit8))
+        pos = max(0, _snap8(p_norm * limit))
+        if pos > limit8 - min_size:
+            pos = limit8 - min_size
+        if pos + size > limit8:
+            size = max(min_size, ((limit8 - pos) // 8) * 8)
+        return pos, size
+
+    rx, rw = _clamp_axis(area[0], area[2], width)
+    ry, rh = _clamp_axis(area[1], area[3], height)
+    return rx, ry, rw, rh
+
+
+def apply_regional_conditioning(
+    wf: dict[str, Any],
+    regions: list[dict[str, Any]],
+    registry: dict[str, Any] | None,
+    width: int,
+    height: int,
+) -> str:
+    """Create ConditioningSetArea + ConditioningCombine DAG for panel regions and wire positive."""
+    if not regions:
+        return "2"
+
+    wf["100"] = {
+        "class_type": "ConditioningSetArea",
+        "inputs": {
+            "conditioning": ["2", 0],
+            "width": width,
+            "height": height,
+            "x": 0,
+            "y": 0,
+            "strength": 0.6,
+        },
+        "_meta": {"title": "Base Regional Conditioning"},
+    }
+
+    current_cond_id = "100"
+    for idx, reg in enumerate(regions):
+        rx, ry, rw, rh = _snap_region_coords(reg["area"], width, height)
+        text_node_id = str(101 + idx * 2)
+        area_node_id = str(102 + idx * 2)
+        combine_node_id = str(200 + idx)
+
+        wf[text_node_id] = {
+            "class_type": "CLIPTextEncode",
+            "inputs": {
+                "text": build_region_prompt(reg, registry=registry),
+                "clip": ["1", 1],
+            },
+            "_meta": {"title": f"Region {idx + 1} Prompt"},
+        }
+        wf[area_node_id] = {
+            "class_type": "ConditioningSetArea",
+            "inputs": {
+                "conditioning": [text_node_id, 0],
+                "width": rw,
+                "height": rh,
+                "x": rx,
+                "y": ry,
+                "strength": float(reg.get("strength", 1.0)),
+            },
+            "_meta": {"title": f"Region {idx + 1} Area"},
+        }
+        wf[combine_node_id] = {
+            "class_type": "ConditioningCombine",
+            "inputs": {
+                "conditioning_1": [current_cond_id, 0],
+                "conditioning_2": [area_node_id, 0],
+            },
+            "_meta": {"title": f"Combine Region {idx + 1}"},
+        }
+        current_cond_id = combine_node_id
+
+    if "7" in wf and isinstance(wf["7"].get("inputs"), dict):
+        wf["7"]["inputs"]["positive"] = [current_cond_id, 0]
+    else:
+        if "12" in wf and isinstance(wf["12"].get("inputs"), dict):
+            wf["12"]["inputs"]["positive"] = [current_cond_id, 0]
+        if "15" in wf and isinstance(wf["15"].get("inputs"), dict):
+            wf["15"]["inputs"]["positive"] = [current_cond_id, 0]
+
+    return current_cond_id
+
+
 def bind_panel_workflow(
     workflow: dict[str, Any],
     panel: dict[str, Any],
@@ -324,18 +475,24 @@ def bind_panel_workflow(
     wf["3"]["inputs"]["text"] = negative_prompt
     wf["4"]["inputs"]["width"] = width
     wf["4"]["inputs"]["height"] = height
-    if pose_filename:
-        wf["5"]["inputs"]["image"] = pose_filename
-    elif oc_ref_filename:
-        wf["5"]["inputs"]["image"] = oc_ref_filename
-    wf["7"]["inputs"]["strength"] = 0.85 if pose_filename else 0.0
-    if oc_ref_filename:
-        wf["10"]["inputs"]["image"] = oc_ref_filename
-    elif pose_filename:
-        wf["10"]["inputs"]["image"] = pose_filename
-    wf["11"]["inputs"]["weight"] = oc_weight if oc_ref_filename else 0.0
-    wf["12"]["inputs"]["seed"] = seed
-    wf["15"]["inputs"]["seed"] = seed
+    if "5" in wf:
+        if pose_filename:
+            wf["5"]["inputs"]["image"] = pose_filename
+        elif oc_ref_filename:
+            wf["5"]["inputs"]["image"] = oc_ref_filename
+    if "7" in wf:
+        wf["7"]["inputs"]["strength"] = 0.85 if pose_filename else 0.0
+    if "10" in wf:
+        if oc_ref_filename:
+            wf["10"]["inputs"]["image"] = oc_ref_filename
+        elif pose_filename:
+            wf["10"]["inputs"]["image"] = pose_filename
+    if "11" in wf:
+        wf["11"]["inputs"]["weight"] = oc_weight if oc_ref_filename else 0.0
+    if "12" in wf:
+        wf["12"]["inputs"]["seed"] = seed
+    if "15" in wf:
+        wf["15"]["inputs"]["seed"] = seed
     panel_id = str(panel.get("panel_id", "panel"))
     wf["16"]["inputs"]["filename_prefix"] = f"mangaforge_{panel_id}"
     return wf
@@ -472,6 +629,7 @@ def render_storyboard(
     dry_run: bool = False,
     timeout_s: float = 120.0,
     poll_interval: float = 1.0,
+    enable_eps_adapters: bool | None = None,
 ) -> list[Path]:
     """Render all panels (or a single filtered panel) of a storyboard via ComfyUI API."""
     sb = json.loads(storyboard_path.read_text(encoding="utf-8"))
@@ -479,8 +637,10 @@ def render_storyboard(
     registry = _load_registry(registry_path, workspace_dir)
     resolved_wf_path = resolve_workflow_path(workflow_path)
     wf_template = load_workflow_template(resolved_wf_path)
-    default_neg = str(
-        wf_template.get("3", {}).get("inputs", {}).get("text", DEFAULT_NEGATIVE_PROMPT)
+    wf_neg = str(wf_template.get("3", {}).get("inputs", {}).get("text", ""))
+    default_neg = merge_tags(wf_neg, DEFAULT_NEGATIVE_BASE)
+    bypass_eps_adapters = (enable_eps_adapters is False) or (
+        enable_eps_adapters is None and is_vpred_workflow(wf_template)
     )
 
     use_facedetailer = True
@@ -536,8 +696,12 @@ def render_storyboard(
                 )
                 continue
 
-            pose_filename = upload_image(server_url, pose_path) if pose_path else None
-            oc_ref_filename = upload_image(server_url, oc_ref_path) if oc_ref_path else None
+            if bypass_eps_adapters:
+                pose_filename = None
+                oc_ref_filename = None
+            else:
+                pose_filename = upload_image(server_url, pose_path) if pose_path else None
+                oc_ref_filename = upload_image(server_url, oc_ref_path) if oc_ref_path else None
             oc_weight = 0.45 if len(panel.get("characters", [])) >= 2 else 0.75
             bound_wf = bind_panel_workflow(
                 workflow=wf_template,
@@ -551,11 +715,16 @@ def render_storyboard(
                 oc_ref_filename=oc_ref_filename,
                 oc_weight=oc_weight,
             )
+            if bypass_eps_adapters:
+                _bypass_eps_adapters(bound_wf)
             if not use_facedetailer:
                 bound_wf.pop("14", None)
                 bound_wf.pop("15", None)
                 if "16" in bound_wf and isinstance(bound_wf["16"].get("inputs"), dict):
                     bound_wf["16"]["inputs"]["images"] = ["13", 0]
+            regions = panel.get("regions")
+            if isinstance(regions, list) and regions:
+                apply_regional_conditioning(bound_wf, regions, registry, width, height)
 
             queued = queue_prompt(server_url, bound_wf)
             prompt_id = str(queued["prompt_id"])
@@ -633,6 +802,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print compiled prompts without calling ComfyUI",
     )
+    parser.add_argument(
+        "--enable-eps-adapters",
+        action="store_true",
+        default=False,
+        help="Keep SDXL-1.0 eps ControlNet and IP-Adapter nodes enabled on V-pred workflows",
+    )
     return parser
 
 
@@ -676,6 +851,7 @@ def main() -> None:
         panel_id_filter=args.panel_id,
         seed_override=args.seed,
         dry_run=args.dry_run,
+        enable_eps_adapters=args.enable_eps_adapters,
     )
 
 

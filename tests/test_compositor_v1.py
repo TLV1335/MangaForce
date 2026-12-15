@@ -14,6 +14,7 @@ import scripts.manga_compositor as mc
 from scripts.manga_compositor import (
     PAGE_H,
     PAGE_W,
+    _shorten_speech_tail,
     compose_page,
     draw_speech_bubble,
     export_cbz,
@@ -235,3 +236,82 @@ def test_load_font_prefers_root_fonts_dir(tmp_path: Path, monkeypatch: pytest.Mo
     loaded = load_font(20)
     assert isinstance(loaded, ImageFont.FreeTypeFont)
     assert Path(str(loaded.path)).name == "CustomManga.ttf"
+
+
+def test_shout_bubble_extra_padding_and_capped_speech_tail() -> None:
+    canvas = Image.new("RGB", (1000, 1000), (220, 220, 220))
+    draw = ImageDraw.Draw(canvas)
+    px0, py0, px1, py1 = 0, 0, 1000, 1000
+
+    speech_box = draw_speech_bubble(
+        draw,
+        {
+            "speaker": "A",
+            "text": "DỪNG LẠI!",
+            "pos": "custom",
+            "type": "speech",
+            "x": 0.25,
+            "y": 0.2,
+        },
+        px0,
+        py0,
+        px1,
+        py1,
+    )
+    shout_box = draw_speech_bubble(
+        draw,
+        {
+            "speaker": "A",
+            "text": "DỪNG LẠI!",
+            "pos": "custom",
+            "type": "shout",
+            "x": 0.75,
+            "y": 0.2,
+        },
+        px0,
+        py0,
+        px1,
+        py1,
+    )
+    speech_w = speech_box[2] - speech_box[0]
+    speech_h = speech_box[3] - speech_box[1]
+    shout_w = shout_box[2] - shout_box[0]
+    shout_h = shout_box[3] - shout_box[1]
+    assert shout_w >= speech_w + 28
+    assert shout_h >= speech_h + 20
+
+    # Pure geometry checks for 60% shortening & 95px cap from bubble edge
+    tip_60 = _shorten_speech_tail(100, 100, 300, 200, (400, 150))
+    assert tip_60[0] == pytest.approx(360.0)
+    assert tip_60[1] == pytest.approx(150.0)
+
+    tip_capped = _shorten_speech_tail(100, 100, 300, 200, (600, 150))
+    assert tip_capped[0] == pytest.approx(395.0)
+    assert tip_capped[1] == pytest.approx(150.0)
+
+    # Pixel verification: long speech tail stops well before far (tail_x, tail_y) target
+    tail_canvas = Image.new("RGB", (1000, 1000), (220, 220, 220))
+    tail_draw = ImageDraw.Draw(tail_canvas)
+    bx0, _, bx1, by1 = draw_speech_bubble(
+        tail_draw,
+        {
+            "speaker": "A",
+            "text": "Nghe rõ chưa?",
+            "pos": "custom",
+            "type": "speech",
+            "x": 0.2,
+            "y": 0.2,
+            "tail_x": 0.9,
+            "tail_y": 0.9,
+        },
+        0,
+        0,
+        1000,
+        1000,
+    )
+    # Far target (900, 900) must remain untouched background, while tail renders within 95px of edge
+    assert tail_canvas.getpixel((900, 900)) == (220, 220, 220)
+    near_edge_crop = tail_canvas.crop((bx0, by1, min(1000, bx1 + 100), min(1000, by1 + 100)))
+    assert any(px != (220, 220, 220) for px in _get_rgb_pixels(near_edge_crop))
+    beyond_cap_crop = tail_canvas.crop((bx0, by1 + 105, 950, 950))
+    assert all(px == (220, 220, 220) for px in _get_rgb_pixels(beyond_cap_crop))
