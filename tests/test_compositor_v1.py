@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 import scripts.manga_compositor as mc
 from scripts.manga_compositor import (
+    MARGIN,
     PAGE_H,
     PAGE_W,
     _shorten_speech_tail,
@@ -21,6 +22,9 @@ from scripts.manga_compositor import (
     export_pdf,
     load_font,
     normalize_bw_panel,
+    point_in_polygon,
+    polygon_safe_box,
+    rects_overlap,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -315,3 +319,199 @@ def test_shout_bubble_extra_padding_and_capped_speech_tail() -> None:
     assert any(px != (220, 220, 220) for px in _get_rgb_pixels(near_edge_crop))
     beyond_cap_crop = tail_canvas.crop((bx0, by1 + 105, 950, 950))
     assert all(px == (220, 220, 220) for px in _get_rgb_pixels(beyond_cap_crop))
+
+
+def test_polygon_bubble_stays_strictly_inside_diagonal_cut(tmp_path: Path) -> None:
+    usable_w = PAGE_W - MARGIN * 2
+    usable_h = PAGE_H - MARGIN * 2
+    norm_poly = [[0.42, 0.0], [1.0, 0.0], [0.58, 0.72], [0.0, 0.72]]
+    pixel_poly = [
+        (MARGIN + int(round(px * usable_w)), MARGIN + int(round(py * usable_h)))
+        for px, py in norm_poly
+    ]
+
+    # Ray-casting boundary & interior sanity checks
+    assert point_in_polygon(pixel_poly[0][0], pixel_poly[0][1], pixel_poly)
+    assert point_in_polygon(MARGIN + 10, MARGIN + 10, pixel_poly) is False
+
+    safe_box = polygon_safe_box(pixel_poly)
+    assert safe_box[2] > safe_box[0] and safe_box[3] > safe_box[1]
+
+    canvas = Image.new("RGB", (PAGE_W, PAGE_H), (255, 255, 255))
+    draw = ImageDraw.Draw(canvas)
+    for pos in ("top_left", "bottom_right"):
+        bubble_box = draw_speech_bubble(
+            draw,
+            {
+                "speaker": "Hiếu",
+                "text": "Đừng tiến lại gần vết cắt không gian này!",
+                "pos": pos,
+                "type": "speech",
+            },
+            *safe_box,
+        )
+        bx0, by0, bx1, by1 = bubble_box
+        for cx, cy in ((bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)):
+            assert point_in_polygon(cx, cy, pixel_poly), f"Corner {(cx, cy)} escaped polygon"
+
+    # Tiny polygon fallback returns valid box inside bbox
+    tiny_poly = [(10, 10), (22, 10), (18, 22), (10, 22)]
+    tx0, ty0, tx1, ty1 = polygon_safe_box(tiny_poly, inset=10)
+    assert 10 <= tx0 <= tx1 <= 22 and 10 <= ty0 <= ty1 <= 22
+
+    # End-to-end compose_page leaves exterior corners purely white
+    out_path = tmp_path / "diag_safe.png"
+    page_data = {
+        "page_number": 1,
+        "layout": "diagonal_action",
+        "panels": [
+            {
+                "panel_id": "diag_steep",
+                "box": [0.0, 0.0, 1.0, 0.72],
+                "polygon": norm_poly,
+                "characters": ["hieu"],
+                "prompt_tags": "monochrome",
+                "speech_bubbles": [
+                    {
+                        "speaker": "Hiếu",
+                        "text": "Chặn đứng đòn chém chéo ngay tại đây!",
+                        "pos": "bottom_right",
+                        "type": "speech",
+                    }
+                ],
+            }
+        ],
+    }
+    compose_page(page_data, tmp_path, out_path, mock=True)
+    with Image.open(out_path) as rendered:
+        assert rendered.getpixel((MARGIN + 20, MARGIN + 20)) == (255, 255, 255)
+        assert rendered.getpixel((PAGE_W - MARGIN - 20, MARGIN + int(0.68 * usable_h))) == (
+            255,
+            255,
+            255,
+        )
+
+
+def test_speech_and_narration_bubbles_avoid_sfx_bbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canvas = Image.new("RGB", (800, 700), (240, 240, 240))
+    draw = ImageDraw.Draw(canvas)
+    px0, py0, px1, py1 = 20, 20, 760, 680
+    sfx_text = "ĐOÀNG!!"
+    sfx_font = load_font(44)
+    raw_sfx = draw.textbbox((px0 + 24, py1 - 68), sfx_text, font=sfx_font)
+    sfx_bbox = (
+        max(px0, int(raw_sfx[0])),
+        max(py0, int(raw_sfx[1])),
+        min(px1, int(raw_sfx[2])),
+        min(py1, int(raw_sfx[3])),
+    )
+
+    narration_box = draw_speech_bubble(
+        draw,
+        {
+            "speaker": "Narrator",
+            "text": "Tiếng sấm vang dội khắp thung lũng.",
+            "pos": "bottom_left",
+            "type": "narration",
+        },
+        px0,
+        py0,
+        px1,
+        py1,
+        avoid_rects=[sfx_bbox],
+    )
+    assert not rects_overlap(narration_box, sfx_bbox)
+
+    speech_box = draw_speech_bubble(
+        draw,
+        {
+            "speaker": "Hinata",
+            "text": "Cẩn thận phía dưới!",
+            "pos": "bottom_left",
+            "type": "speech",
+        },
+        px0,
+        py0,
+        px1,
+        py1,
+        avoid_rects=[sfx_bbox, narration_box],
+    )
+    assert not rects_overlap(speech_box, sfx_bbox)
+    assert not rects_overlap(speech_box, narration_box)
+
+    # Custom drag coords (pos="custom") must not jump away from avoid_rects
+    custom_box = draw_speech_bubble(
+        draw,
+        {
+            "speaker": "Hiếu",
+            "text": "Giữ nguyên vị trí.",
+            "pos": "custom",
+            "type": "speech",
+            "x": 0.15,
+            "y": 0.92,
+        },
+        px0,
+        py0,
+        px1,
+        py1,
+        avoid_rects=[sfx_bbox],
+    )
+    assert custom_box[3] > sfx_bbox[1]
+
+    # End-to-end compose_page wires sfx_bbox and previous bubbles into avoid_rects
+    captured: list[tuple[tuple[int, int, int, int], list[tuple[int, int, int, int]]]] = []
+    orig_draw_bubble = mc.draw_speech_bubble
+
+    def _spy_draw_bubble(
+        d: ImageDraw.ImageDraw,
+        bubble: dict[str, object],
+        bx0: int,
+        by0: int,
+        bx1: int,
+        by1: int,
+        avoid_rects: list[tuple[int, int, int, int]] | None = None,
+    ) -> tuple[int, int, int, int]:
+        snapshot = list(avoid_rects) if avoid_rects else []
+        res = orig_draw_bubble(d, bubble, bx0, by0, bx1, by1, avoid_rects=avoid_rects)
+        captured.append((res, snapshot))
+        return res
+
+    monkeypatch.setattr(mc, "draw_speech_bubble", _spy_draw_bubble)
+    page_data = {
+        "page_number": 1,
+        "layout": "single",
+        "panels": [
+            {
+                "panel_id": "sfx_panel",
+                "box": [0.0, 0.0, 0.6, 0.5],
+                "sfx": "ĐOÀNG!!",
+                "characters": ["hieu"],
+                "prompt_tags": "monochrome",
+                "speech_bubbles": [
+                    {
+                        "speaker": "Narrator",
+                        "text": "Khoảnh khắc ấy không thể quay đầu.",
+                        "pos": "bottom_left",
+                        "type": "narration",
+                    },
+                    {
+                        "speaker": "Hiếu",
+                        "text": "Chạy ngay!",
+                        "pos": "bottom_left",
+                        "type": "speech",
+                    },
+                ],
+            }
+        ],
+    }
+    compose_page(page_data, tmp_path, tmp_path / "sfx_avoid.png", mock=True)
+    assert len(captured) == 2
+    first_box, first_avoid = captured[0]
+    second_box, second_avoid = captured[1]
+    assert len(first_avoid) == 1
+    assert not rects_overlap(first_box, first_avoid[0])
+    assert len(second_avoid) == 2
+    assert not rects_overlap(second_box, second_avoid[0])
+    assert not rects_overlap(second_box, second_avoid[1])

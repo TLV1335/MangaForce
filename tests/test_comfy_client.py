@@ -676,7 +676,18 @@ def test_style_tags_negative_base_and_vpred_bypass(
     assert "ink" not in MANGA_STYLE_TAGS
     for expected in ("masterpiece", "best quality", "monochrome", "clean lineart"):
         assert expected in MANGA_STYLE_TAGS
-    for neg in ("sketch", "messy", "ink wash", "watercolor", "dark blob"):
+    for neg in (
+        "sketch",
+        "messy",
+        "ink wash",
+        "watercolor",
+        "dark blob",
+        "multiple views",
+        "split screen",
+        "panel border",
+        "4koma",
+        "comic",
+    ):
         assert neg in DEFAULT_NEGATIVE_BASE
 
     vpred_wf = json.loads((ROOT / "workflows" / "manga_panel_api.json").read_text(encoding="utf-8"))

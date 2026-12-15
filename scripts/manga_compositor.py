@@ -303,8 +303,177 @@ def _draw_narration_shape(
         draw.rectangle([bx0 + 5, by0 + 5, bx1 - 5, by1 - 5], outline=(40, 40, 40), width=1)
 
 
+def _point_on_segment(
+    px: float, py: float, x1: int, y1: int, x2: int, y2: int, eps: float = 1e-9
+) -> bool:
+    if not (
+        min(x1, x2) - eps <= px <= max(x1, x2) + eps
+        and min(y1, y2) - eps <= py <= max(y1, y2) + eps
+    ):
+        return False
+    edge_len = math.hypot(x2 - x1, y2 - y1)
+    if edge_len <= eps:
+        return math.hypot(px - x1, py - y1) <= eps
+    cross = (px - x1) * (y2 - y1) - (py - y1) * (x2 - x1)
+    return abs(cross) <= eps * edge_len
+
+
+def point_in_polygon(x: float, y: float, poly: list[tuple[int, int]]) -> bool:
+    """Return True if point (x, y) is inside or on the boundary of poly (ray-casting)."""
+    n = len(poly)
+    if n < 3:
+        return False
+    inside = False
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if _point_on_segment(x, y, x1, y1, x2, y2):
+            return True
+        if (y1 > y) != (y2 > y):
+            x_intersect = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            if x < x_intersect:
+                inside = not inside
+    return inside
+
+
+def _scanline_spans(y: float, poly: list[tuple[int, int]]) -> list[tuple[float, float]]:
+    xs_hit: list[float] = []
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 <= y < y2) or (y2 <= y < y1):
+            xs_hit.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
+    xs_hit.sort()
+    return [(xs_hit[k], xs_hit[k + 1]) for k in range(0, len(xs_hit) - 1, 2)]
+
+
+def _rect_inside_polygon(
+    rx0: int, ry0: int, rx1: int, ry1: int, poly: list[tuple[int, int]]
+) -> bool:
+    if rx1 <= rx0 or ry1 <= ry0:
+        return False
+    mx = (rx0 + rx1) / 2.0
+    my = (ry0 + ry1) / 2.0
+    pts = (
+        (float(rx0), float(ry0)),
+        (float(rx1), float(ry0)),
+        (float(rx1), float(ry1)),
+        (float(rx0), float(ry1)),
+        (mx, float(ry0)),
+        (mx, float(ry1)),
+        (float(rx0), my),
+        (float(rx1), my),
+        (mx, my),
+    )
+    return all(point_in_polygon(px, py, poly) for px, py in pts)
+
+
+def polygon_safe_box(poly: list[tuple[int, int]], inset: int = 10) -> tuple[int, int, int, int]:
+    """Compute the largest inscribed axis-aligned box strictly inside poly with inset margin."""
+    if not poly:
+        return (0, 0, 0, 0)
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    if len(poly) < 3 or max_x <= min_x or max_y <= min_y:
+        return (min_x, min_y, max_x, max_y)
+
+    eff_inset = max(0, inset)
+    cx = sum(xs) / len(poly)
+    cy = sum(ys) / len(poly)
+    shrunk: list[tuple[int, int]] = []
+    for vx, vy in poly:
+        dx, dy = vx - cx, vy - cy
+        dist = math.hypot(dx, dy)
+        if dist > eff_inset and dist > 1e-6:
+            scale = (dist - eff_inset) / dist
+            shrunk.append((int(round(cx + dx * scale)), int(round(cy + dy * scale))))
+        else:
+            shrunk.append((int(round(cx)), int(round(cy))))
+
+    y_candidates: set[float] = {float(y) for y in ys}
+    y_candidates.update(float(p[1]) for p in shrunk)
+    steps = 32
+    for i in range(steps + 1):
+        y_candidates.add(min_y + (max_y - min_y) * i / steps)
+    y_levels = sorted(y_candidates)
+
+    best_rect: tuple[int, int, int, int] | None = None
+    best_area = -1
+    for i, y_top in enumerate(y_levels):
+        top_spans = _scanline_spans(y_top + 1e-4, poly)
+        if not top_spans:
+            continue
+        for y_bot in y_levels[i + 1 :]:
+            if int(math.floor(y_bot)) - int(math.ceil(y_top)) <= 2 * eff_inset:
+                continue
+            bot_spans = _scanline_spans(y_bot - 1e-4, poly)
+            mid_spans = _scanline_spans((y_top + y_bot) / 2.0, poly)
+            if not bot_spans or not mid_spans:
+                continue
+            for tx0, tx1 in top_spans:
+                for bx0_s, bx1_s in bot_spans:
+                    lx_tb = max(tx0, bx0_s)
+                    rx_tb = min(tx1, bx1_s)
+                    if rx_tb <= lx_tb:
+                        continue
+                    for mx0, mx1 in mid_spans:
+                        rx0 = int(math.ceil(max(lx_tb, mx0))) + eff_inset
+                        rx1 = int(math.floor(min(rx_tb, mx1))) - eff_inset
+                        ry0 = int(math.ceil(y_top)) + eff_inset
+                        ry1 = int(math.floor(y_bot)) - eff_inset
+                        if rx1 <= rx0 or ry1 <= ry0:
+                            continue
+                        area = (rx1 - rx0) * (ry1 - ry0)
+                        if area > best_area and _rect_inside_polygon(rx0, ry0, rx1, ry1, poly):
+                            best_area = area
+                            best_rect = (rx0, ry0, rx1, ry1)
+
+    if best_rect is not None:
+        return best_rect
+
+    # Graceful fallback for tiny polygons: centroid-centered box inside poly/bbox
+    icx = min(max(min_x, int(round(cx))), max_x)
+    icy = min(max(min_y, int(round(cy))), max_y)
+    half_w = max(1, (max_x - min_x) // 4)
+    half_h = max(1, (max_y - min_y) // 4)
+    for div in (1, 2, 4):
+        hw = max(1, half_w // div)
+        hh = max(1, half_h // div)
+        fx0 = max(min_x, icx - hw)
+        fy0 = max(min_y, icy - hh)
+        fx1 = min(max_x, icx + hw)
+        fy1 = min(max_y, icy + hh)
+        if _rect_inside_polygon(fx0, fy0, fx1, fy1, poly):
+            return (fx0, fy0, fx1, fy1)
+    return (max(min_x, icx - 1), max(min_y, icy - 1), min(max_x, icx + 1), min(max_y, icy + 1))
+
+
+def rects_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int], pad: int = 0) -> bool:
+    """Return True if two axis-aligned rectangles overlap (with optional padding)."""
+    return a[0] < b[2] + pad and a[2] + pad > b[0] and a[1] < b[3] + pad and a[3] + pad > b[1]
+
+
+def _overlap_area(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> int:
+    ix0 = max(a[0], b[0])
+    iy0 = max(a[1], b[1])
+    ix1 = min(a[2], b[2])
+    iy1 = min(a[3], b[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0
+    return (ix1 - ix0) * (iy1 - iy0)
+
+
 def draw_speech_bubble(
-    draw: ImageDraw.ImageDraw, bubble: dict[str, Any], px0: int, py0: int, px1: int, py1: int
+    draw: ImageDraw.ImageDraw,
+    bubble: dict[str, Any],
+    px0: int,
+    py0: int,
+    px1: int,
+    py1: int,
+    avoid_rects: list[tuple[int, int, int, int]] | None = None,
 ) -> tuple[int, int, int, int]:
     """Render a manga speech/thought/shout/narration bubble clamped inside panel bounds."""
     pw = px1 - px0
@@ -329,25 +498,65 @@ def draw_speech_bubble(
     bw = min(bw, max(1, pw - 16))
     bh = min(bh, max(1, ph - 16))
 
-    if bubble.get("x") is not None and bubble.get("y") is not None:
-        anchor_x = px0 + float(bubble["x"]) * pw
-        anchor_y = py0 + float(bubble["y"]) * ph
-        bx0 = int(round(anchor_x - bw / 2.0))
-        by0 = int(round(anchor_y - bh / 2.0))
-    else:
-        pos = str(bubble.get("pos", "top_right"))
-        bx0 = max(px0 + 8, px1 - bw - 16) if "right" in pos else px0 + 16
-        by0 = max(py0 + 8, py1 - bh - 16) if "bottom" in pos else py0 + 16
-
     min_bx0 = px0 + 8
     max_bx0 = max(min_bx0, px1 - bw - 8)
     min_by0 = py0 + 8
     max_by0 = max(min_by0, py1 - bh - 8)
-    bx0 = min(max(min_bx0, bx0), max_bx0)
-    by0 = min(max(min_by0, by0), max_by0)
 
-    bx1 = min(px1 - 8, bx0 + bw)
-    by1 = min(py1 - 8, by0 + bh)
+    def _clamp_box(cx0: int, cy0: int) -> tuple[int, int, int, int]:
+        clamped_x0 = min(max(min_bx0, cx0), max_bx0)
+        clamped_y0 = min(max(min_by0, cy0), max_by0)
+        return (
+            clamped_x0,
+            clamped_y0,
+            min(px1 - 8, clamped_x0 + bw),
+            min(py1 - 8, clamped_y0 + bh),
+        )
+
+    pos = str(bubble.get("pos", "top_right"))
+    is_custom = pos == "custom" or (bubble.get("x") is not None and bubble.get("y") is not None)
+
+    if bubble.get("x") is not None and bubble.get("y") is not None:
+        anchor_x = px0 + float(bubble["x"]) * pw
+        anchor_y = py0 + float(bubble["y"]) * ph
+        init_bx0 = int(round(anchor_x - bw / 2.0))
+        init_by0 = int(round(anchor_y - bh / 2.0))
+    else:
+        init_bx0 = max(px0 + 8, px1 - bw - 16) if "right" in pos else px0 + 16
+        init_by0 = max(py0 + 8, py1 - bh - 16) if "bottom" in pos else py0 + 16
+
+    chosen_box = _clamp_box(init_bx0, init_by0)
+    if not is_custom and avoid_rects:
+        if any(rects_overlap(chosen_box, rect) for rect in avoid_rects):
+            candidates: list[tuple[int, int, int, int]] = [chosen_box]
+            for rect in avoid_rects:
+                if rects_overlap(chosen_box, rect):
+                    candidates.append(_clamp_box(init_bx0, rect[1] - bh - 8))
+                    candidates.append(_clamp_box(init_bx0, rect[3] + 8))
+                    candidates.append(_clamp_box(rect[2] + 8, init_by0))
+                    candidates.append(_clamp_box(rect[0] - bw - 8, init_by0))
+            for c_pos in ("top_right", "top_left", "bottom_right", "bottom_left"):
+                cx0 = max(px0 + 8, px1 - bw - 16) if "right" in c_pos else px0 + 16
+                cy0 = max(py0 + 8, py1 - bh - 16) if "bottom" in c_pos else py0 + 16
+                candidates.append(_clamp_box(cx0, cy0))
+                for rect in avoid_rects:
+                    candidates.append(_clamp_box(cx0, rect[1] - bh - 8))
+                    candidates.append(_clamp_box(cx0, rect[3] + 8))
+
+            best_box = chosen_box
+            best_overlap = sum(_overlap_area(chosen_box, r) for r in avoid_rects)
+            for cand in candidates:
+                if not any(rects_overlap(cand, r) for r in avoid_rects):
+                    best_box = cand
+                    best_overlap = 0
+                    break
+                ov = sum(_overlap_area(cand, r) for r in avoid_rects)
+                if ov < best_overlap:
+                    best_overlap = ov
+                    best_box = cand
+            chosen_box = best_box
+
+    bx0, by0, bx1, by1 = chosen_box
 
     tail_pt: tuple[int, int] | None = None
     if bubble.get("tail_x") is not None and bubble.get("tail_y") is not None:
@@ -440,6 +649,7 @@ def compose_page(
             mask_draw.polygon(rel_pts, fill=255)
             canvas.paste(p_img, (x0, y0), mask)
             draw.polygon(pts, outline=(10, 10, 10), width=BORDER_W)
+            safe_x0, safe_y0, safe_x1, safe_y1 = polygon_safe_box(pts)
         else:
             xp, yp, wp, hp = panel["box"]
             x0 = MARGIN + int(xp * usable_w)
@@ -453,14 +663,28 @@ def compose_page(
             )
             canvas.paste(p_img, (x0, y0))
             draw.rectangle([x0, y0, x1, y1], outline=(10, 10, 10), width=BORDER_W)
+            safe_x0, safe_y0, safe_x1, safe_y1 = x0, y0, x1, y1
 
-        if panel.get("sfx"):
-            draw.text(
-                (x0 + 24, max(y0 + 8, y1 - 68)), panel["sfx"], fill=(15, 15, 15), font=sfx_font
-            )
+        avoid_rects: list[tuple[int, int, int, int]] = []
+        sfx_raw = panel.get("sfx")
+        sfx_text = str(sfx_raw) if sfx_raw else ""
+        if sfx_text.strip():
+            sfx_x = min(max(safe_x0 + 8, safe_x0 + 24), max(safe_x0 + 8, safe_x1 - 24))
+            sfx_y = max(safe_y0 + 8, safe_y1 - 68)
+            raw_sfx = draw.textbbox((sfx_x, sfx_y), sfx_text, font=sfx_font)
+            sx0 = max(safe_x0, int(raw_sfx[0]))
+            sy0 = max(safe_y0, int(raw_sfx[1]))
+            sx1 = min(safe_x1, int(raw_sfx[2]))
+            sy1 = min(safe_y1, int(raw_sfx[3]))
+            if sx1 > sx0 and sy1 > sy0:
+                avoid_rects.append((sx0, sy0, sx1, sy1))
+            draw.text((sfx_x, sfx_y), sfx_text, fill=(15, 15, 15), font=sfx_font)
 
         for bubble in panel.get("speech_bubbles", []):
-            draw_speech_bubble(draw, bubble, x0, y0, x1, y1)
+            b_rect = draw_speech_bubble(
+                draw, bubble, safe_x0, safe_y0, safe_x1, safe_y1, avoid_rects=avoid_rects
+            )
+            avoid_rects.append(b_rect)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out_path)

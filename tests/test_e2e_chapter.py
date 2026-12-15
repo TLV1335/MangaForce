@@ -8,7 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -41,12 +41,23 @@ def _make_bw_panel_png_bytes(width: int = 300, height: int = 300) -> bytes:
     return buf.getvalue()
 
 
+def _make_blank_white_png_bytes(width: int = 300, height: int = 300) -> bytes:
+    """Create a solid white PNG that fails basic auto_qa luma_std check."""
+    img = Image.new("RGB", (width, height), (255, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 class _LiveComfyMockState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.uploaded_files: list[str] = []
         self.prompt_count = 0
         self.prompt_ids: list[str] = []
+        self.seeds_by_panel: dict[str, list[int]] = {}
+        self.rendered_bytes_by_filename: dict[str, bytes] = {}
+        self.panel_renderer: Callable[[str, int, int], bytes] | None = None
         self.png_bytes = _make_bw_panel_png_bytes(300, 300)
 
 
@@ -96,11 +107,15 @@ def live_mock_comfy() -> Iterator[tuple[_LiveComfyMockState, str]]:
                 return
 
             if parsed.path == "/view":
+                qs = urllib.parse.parse_qs(parsed.query)
+                filename = qs.get("filename", [""])[0]
+                with state.lock:
+                    img_bytes = state.rendered_bytes_by_filename.get(filename, state.png_bytes)
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
-                self.send_header("Content-Length", str(len(state.png_bytes)))
+                self.send_header("Content-Length", str(len(img_bytes)))
                 self.end_headers()
-                self.wfile.write(state.png_bytes)
+                self.wfile.write(img_bytes)
                 return
 
             self._send_json(404, {"error": f"Unknown GET path: {parsed.path}"})
@@ -118,10 +133,21 @@ def live_mock_comfy() -> Iterator[tuple[_LiveComfyMockState, str]]:
                 return
 
             if self.path == "/prompt":
+                payload = json.loads(body.decode("utf-8"))
+                wf = payload.get("prompt", {}) if isinstance(payload, dict) else {}
+                prefix = str(wf.get("16", {}).get("inputs", {}).get("filename_prefix", ""))
+                panel_id = prefix.removeprefix("mangaforge_")
+                seed = int(wf.get("12", {}).get("inputs", {}).get("seed", 0))
                 with state.lock:
                     state.prompt_count += 1
                     prompt_id = f"e2e-prompt-{state.prompt_count}"
                     state.prompt_ids.append(prompt_id)
+                    seeds_list = state.seeds_by_panel.setdefault(panel_id, [])
+                    seeds_list.append(seed)
+                    if state.panel_renderer is not None:
+                        state.rendered_bytes_by_filename[f"{prompt_id}.png"] = state.panel_renderer(
+                            panel_id, seed, len(seeds_list)
+                        )
                 self._send_json(200, {"prompt_id": prompt_id, "number": state.prompt_count})
                 return
 
@@ -359,3 +385,48 @@ def test_e2e_chapter_live_mode_and_reviewer_roundtrip(
         server.shutdown()
         server.server_close()
         thread.join(timeout=5.0)
+
+
+def test_e2e_auto_reroll_recovers_from_initial_qa_failure(
+    tmp_path: Path,
+    live_mock_comfy: tuple[_LiveComfyMockState, str],
+) -> None:
+    comfy_state, comfy_url = live_mock_comfy
+    blank_png = _make_blank_white_png_bytes(300, 300)
+    clean_png = _make_bw_panel_png_bytes(300, 300)
+
+    def _render_panel(panel_id: str, _seed: int, attempt_idx: int) -> bytes:
+        if panel_id == "p01_01" and attempt_idx == 1:
+            return blank_png
+        return clean_png
+
+    comfy_state.panel_renderer = _render_panel
+
+    result = run_chapter.run_chapter(
+        storyboard=SAMPLE_STORYBOARD,
+        workspace=tmp_path,
+        character_md=SAMPLE_CHAR_MD,
+        server=comfy_url,
+        mock=False,
+        export="pdf,cbz",
+        max_rerolls=2,
+    )
+
+    assert comfy_state.prompt_count == 12
+    assert comfy_state.seeds_by_panel["p01_01"] == [10101, 10101 + 1009]
+
+    qa_report_path = tmp_path / ".mangaforge" / "out" / "sample_ch01" / "qa_report.json"
+    assert qa_report_path.is_file()
+    qa_report = json.loads(qa_report_path.read_text(encoding="utf-8"))
+    assert qa_report["total"] == 11
+    assert qa_report["passed"] == 11
+    assert qa_report["failed"] == 0
+    assert result["qa_report"] == qa_report
+
+    p01_entries = [
+        entry for entry in qa_report["results"] if Path(str(entry["panel"])).stem == "p01_01"
+    ]
+    assert len(p01_entries) == 1
+    assert p01_entries[0]["passed"] is True
+    assert p01_entries[0]["reroll_attempts"] >= 1
+    assert p01_entries[0]["status"] == "passed"

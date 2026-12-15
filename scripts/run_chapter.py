@@ -61,6 +61,10 @@ def run_chapter(
     export: str = "pdf,cbz",
     review: bool = False,
     port: int = 8765,
+    qa_mode: str = "basic",
+    max_rerolls: int = 2,
+    ollama_url: str = "http://127.0.0.1:11434",
+    vlm_model: str = "qwen2.5vl:3b",
 ) -> dict[str, Any]:
     """Run the full MangaForge pipeline for a chapter storyboard."""
     sb_src = storyboard.resolve()
@@ -118,18 +122,99 @@ def run_chapter(
                 "pass --server <URL> or --mock."
             )
 
-    # Step 3: Run basic Auto-QA when real panel PNGs exist.
+    # Step 3: Run Auto-QA and bounded per-panel rerolls when real panel PNGs exist.
     qa_report: dict[str, Any] | None = None
     if not mock and panels_dir.is_dir() and any(panels_dir.glob("*.png")):
-        qa_exit = auto_qa.main(
-            ["--mode", "basic", "--json-out", str(qa_report_path), str(panels_dir)]
-        )
+        qa_args = [
+            "--mode",
+            qa_mode,
+            "--storyboard",
+            str(dest_storyboard),
+            "--ollama-url",
+            ollama_url,
+            "--vlm-model",
+            vlm_model,
+            "--json-out",
+            str(qa_report_path),
+        ]
+        if active_registry is not None:
+            qa_args.extend(["--registry", str(active_registry)])
+        qa_args.append(str(panels_dir))
+
+        auto_qa.main(qa_args)
         qa_report = json.loads(qa_report_path.read_text(encoding="utf-8"))
-        if qa_exit != 0:
-            print(
-                f"[run_chapter] warning: Auto-QA flagged issues (see {qa_report_path})",
-                file=sys.stderr,
+
+        panel_map = auto_qa.load_storyboard_panels(dest_storyboard)
+        registry_data = auto_qa.load_registry_data(active_registry)
+        results_list = qa_report.get("results", [])
+        if isinstance(results_list, list):
+            for idx, raw_entry in enumerate(results_list):
+                if not isinstance(raw_entry, dict):
+                    continue
+                entry = dict(raw_entry)
+                reroll_attempts = 0
+                panel_path = Path(str(entry.get("panel", "")))
+                pid = panel_path.stem
+                panel_spec = panel_map.get(pid)
+
+                if (
+                    not bool(entry.get("passed"))
+                    and clean_server is not None
+                    and max_rerolls > 0
+                    and panel_spec is not None
+                ):
+                    raw_seed = panel_spec.get("seed")
+                    base_seed = (
+                        int(raw_seed)
+                        if raw_seed is not None
+                        else comfy_client.deterministic_seed(pid)
+                    )
+                    oc_ref_path = auto_qa.resolve_oc_ref_path(
+                        panel_spec, registry_data, [workspace_dir]
+                    )
+                    while not bool(entry.get("passed")) and reroll_attempts < max_rerolls:
+                        reroll_attempts += 1
+                        reroll_seed = base_seed + reroll_attempts * 1009
+                        print(
+                            f"[run_chapter] auto-reroll {pid} attempt "
+                            f"{reroll_attempts}/{max_rerolls} (seed={reroll_seed})"
+                        )
+                        comfy_client.render_storyboard(
+                            storyboard_path=dest_storyboard,
+                            server_url=clean_server,
+                            registry_path=active_registry,
+                            workspace_dir=workspace_dir,
+                            out_dir=panels_dir,
+                            panel_id_filter=pid,
+                            seed_override=reroll_seed,
+                        )
+                        entry = auto_qa.evaluate_panel(
+                            panel_path,
+                            mode=qa_mode,
+                            panel_spec=panel_spec,
+                            oc_ref_path=oc_ref_path,
+                            ollama_url=ollama_url,
+                            vlm_model=vlm_model,
+                        )
+
+                entry["reroll_attempts"] = reroll_attempts
+                entry["status"] = "passed" if bool(entry.get("passed")) else "needs_prompt_fix"
+                results_list[idx] = entry
+
+            passed_count = sum(
+                1 for r in results_list if isinstance(r, dict) and bool(r.get("passed"))
             )
+            failed_count = len(results_list) - passed_count
+            qa_report["total"] = len(results_list)
+            qa_report["passed"] = passed_count
+            qa_report["failed"] = failed_count
+            qa_report_path.write_text(json.dumps(qa_report, indent=2) + "\n", encoding="utf-8")
+
+            if failed_count > 0:
+                print(
+                    f"[run_chapter] warning: Auto-QA flagged issues (see {qa_report_path})",
+                    file=sys.stderr,
+                )
 
     # Step 4: Compose pages and export PDF / CBZ bundles.
     pages_dir.mkdir(parents=True, exist_ok=True)
@@ -254,6 +339,30 @@ def _build_parser() -> argparse.ArgumentParser:
         default=8765,
         help="Web Reviewer port when --review is enabled (default: 8765).",
     )
+    parser.add_argument(
+        "--qa-mode",
+        choices=["basic", "full"],
+        default="basic",
+        help="Auto-QA mode ('basic' pixel checks, or 'full' with local Ollama VLM judge).",
+    )
+    parser.add_argument(
+        "--max-rerolls",
+        type=int,
+        default=2,
+        help="Maximum automatic per-panel rerolls on QA failure in live mode (default: 2).",
+    )
+    parser.add_argument(
+        "--ollama-url",
+        type=str,
+        default="http://127.0.0.1:11434",
+        help="Ollama base URL when --qa-mode full is used (default: http://127.0.0.1:11434).",
+    )
+    parser.add_argument(
+        "--vlm-model",
+        type=str,
+        default="qwen2.5vl:3b",
+        help="Ollama VLM model name when --qa-mode full is used (default: qwen2.5vl:3b).",
+    )
     return parser
 
 
@@ -271,6 +380,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             export=args.export,
             review=args.review,
             port=args.port,
+            qa_mode=args.qa_mode,
+            max_rerolls=args.max_rerolls,
+            ollama_url=args.ollama_url,
+            vlm_model=args.vlm_model,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"[run_chapter] error: {exc}", file=sys.stderr)

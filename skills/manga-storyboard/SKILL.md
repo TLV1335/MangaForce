@@ -21,5 +21,7 @@ When the user asks to adapt a chapter (e.g. `"Tạo truyện chương 12"`):
 
 ## Visual Storytelling Guardrails
 - **1 Panel = 1 Clear Action or Emotion:** Follow Japanese manga **Shot / Reverse-Shot** pacing (speaker shot -> listener reaction shot). Never cram 2–3 competing events or expressions into a single panel.
+- **Mandatory Visual Anchors:** Every panel's `prompt_tags` MUST specify concrete scene setting + visual anchor object + physical action directly matching its dialogue/SFX (e.g., glowing capture sphere trapping target, dagger held midair, barrier shockwave) — **NEVER** write vague character-name + emotion only.
+- **Visual Pacing & Chapter Decompression:** Every page MUST include at least 1 wide/establishing panel (`wide_establishing` or `wide_action`) so readers anchor spatial geography before close-ups. For full webnovel chapters (~3,000–4,000 words), decompress across **8–12 pages** including silent reaction/transition beats instead of cramming everything into 3–4 pages.
 - **Regional Prompting (`regions`) on 2-Character Panels:** Split wide 2-character panels into left/right `area` (`[0.0, 0.0, 0.56, 1.0]` & `[0.44, 0.0, 0.56, 1.0]`), specifying `characters`, `strength`, and `prompt_tags` with **only** that region's character + action/outfit tags so CLIP never swaps actions or bleeds traits/clothes.
 - **Clean Manga Danbooru Style Tags:** Always use `monochrome, greyscale, manga, screentone, clean lineart`. **NEVER** use `ink` (causes messy ink-wash smudges).

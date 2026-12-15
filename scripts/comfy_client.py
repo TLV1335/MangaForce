@@ -36,8 +36,9 @@ MANGA_STYLE_TAGS: tuple[str, ...] = (
     "clean lineart",
 )
 DEFAULT_NEGATIVE_BASE = (
-    "color, 3d, photorealistic, blurry, bad anatomy, extra limbs, watermark, text, "
-    "sketch, messy, ink wash, watercolor, dark blob"
+    "color, colorful, 3d, photorealistic, blurry, lowres, worst quality, bad quality, "
+    "bad anatomy, extra limbs, sketch, messy, ink wash, watercolor, dark blob, "
+    "watermark, text, signature, multiple views, split screen, panel border, 4koma, comic"
 )
 DEFAULT_NEGATIVE_PROMPT = DEFAULT_NEGATIVE_BASE
 TRANSIENT_HTTP_CODES = frozenset({502, 503, 504})
