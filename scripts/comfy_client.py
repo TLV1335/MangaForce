@@ -300,9 +300,13 @@ def bind_panel_workflow(
     wf["4"]["inputs"]["height"] = height
     if pose_filename:
         wf["5"]["inputs"]["image"] = pose_filename
+    elif oc_ref_filename:
+        wf["5"]["inputs"]["image"] = oc_ref_filename
     wf["7"]["inputs"]["strength"] = 0.85 if pose_filename else 0.0
     if oc_ref_filename:
         wf["10"]["inputs"]["image"] = oc_ref_filename
+    elif pose_filename:
+        wf["10"]["inputs"]["image"] = pose_filename
     wf["11"]["inputs"]["weight"] = 0.75 if oc_ref_filename else 0.0
     wf["12"]["inputs"]["seed"] = seed
     wf["15"]["inputs"]["seed"] = seed
@@ -453,8 +457,25 @@ def render_storyboard(
         wf_template.get("3", {}).get("inputs", {}).get("text", DEFAULT_NEGATIVE_PROMPT)
     )
 
+    use_facedetailer = True
     if not dry_run:
         check_server_health(server_url)
+        if "14" in wf_template and "15" in wf_template:
+            try:
+                info_req = urllib.request.Request(
+                    f"{server_url.rstrip('/')}/object_info/UltralyticsDetectorProvider"
+                )
+                info_raw = request_with_retry(info_req, timeout=10.0, max_retries=1)
+                info_data = json.loads(info_raw.decode("utf-8"))
+                if isinstance(info_data, dict) and "UltralyticsDetectorProvider" not in info_data:
+                    use_facedetailer = False
+            except Exception:
+                use_facedetailer = True
+            if not use_facedetailer:
+                print(
+                    "[comfy_client] UltralyticsDetectorProvider not found on server; "
+                    "bypassing FaceDetailer (nodes 14/15)."
+                )
 
     rendered_paths: list[Path] = []
     matched_any = False
@@ -502,6 +523,11 @@ def render_storyboard(
                 pose_filename=pose_filename,
                 oc_ref_filename=oc_ref_filename,
             )
+            if not use_facedetailer:
+                bound_wf.pop("14", None)
+                bound_wf.pop("15", None)
+                if "16" in bound_wf and isinstance(bound_wf["16"].get("inputs"), dict):
+                    bound_wf["16"]["inputs"]["images"] = ["13", 0]
 
             queued = queue_prompt(server_url, bound_wf)
             prompt_id = str(queued["prompt_id"])
