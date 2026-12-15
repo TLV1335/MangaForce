@@ -1,0 +1,306 @@
+{
+  "version": "1.0",
+  "count": 30,
+  "poses": [
+    {
+      "pose_id": "dialogue_stand_front",
+      "file": "dialogue_stand_front.png",
+      "category": "dialogue",
+      "subjects": 1,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Single character standing upright facing camera in casual conversation."
+    },
+    {
+      "pose_id": "dialogue_closeup_portrait",
+      "file": "dialogue_closeup_portrait.png",
+      "category": "dialogue",
+      "subjects": 1,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Bust close-up portrait angled slightly 3/4 for emotional dialogue."
+    },
+    {
+      "pose_id": "dialogue_sit_table",
+      "file": "dialogue_sit_table.png",
+      "category": "dialogue",
+      "subjects": 1,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Character seated at a table leaning slightly forward with hands resting."
+    },
+    {
+      "pose_id": "dialogue_turn_back",
+      "file": "dialogue_turn_back.png",
+      "category": "dialogue",
+      "subjects": 1,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Character standing with back turned to viewer, glancing slightly aside."
+    },
+    {
+      "pose_id": "dialogue_two_facing",
+      "file": "dialogue_two_facing.png",
+      "category": "dialogue",
+      "subjects": 2,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "Two characters standing face-to-face in conversation, one gesturing."
+    },
+    {
+      "pose_id": "dialogue_over_shoulder",
+      "file": "dialogue_over_shoulder.png",
+      "category": "dialogue",
+      "subjects": 2,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "Over-the-shoulder shot: foreground listener back on left, speaker facing."
+    },
+    {
+      "pose_id": "dialogue_walk_side",
+      "file": "dialogue_walk_side.png",
+      "category": "dialogue",
+      "subjects": 1,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Side profile relaxed walking stride moving to the right."
+    },
+    {
+      "pose_id": "dialogue_lean_railing",
+      "file": "dialogue_lean_railing.png",
+      "category": "dialogue",
+      "subjects": 1,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Character leaning casually on a railing with bent elbows."
+    },
+    {
+      "pose_id": "dialogue_arms_crossed",
+      "file": "dialogue_arms_crossed.png",
+      "category": "dialogue",
+      "subjects": 1,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Confident standing pose with arms folded across chest."
+    },
+    {
+      "pose_id": "dialogue_whisper_ear",
+      "file": "dialogue_whisper_ear.png",
+      "category": "dialogue",
+      "subjects": 2,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Two characters close bust-up: one leaning in to whisper in the other's ear."
+    },
+    {
+      "pose_id": "action_punch_forward",
+      "file": "action_punch_forward.png",
+      "category": "action",
+      "subjects": 1,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Dynamic forward lunge throwing a straight punch toward upper right."
+    },
+    {
+      "pose_id": "action_sword_slash",
+      "file": "action_sword_slash.png",
+      "category": "action",
+      "subjects": 1,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "Wide two-handed sword slash sweeping diagonally across body."
+    },
+    {
+      "pose_id": "action_dodge_lean",
+      "file": "action_dodge_lean.png",
+      "category": "action",
+      "subjects": 1,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Sharp backwards/sideways evade lean dodging an incoming strike."
+    },
+    {
+      "pose_id": "action_sprint_dash",
+      "file": "action_sprint_dash.png",
+      "category": "action",
+      "subjects": 1,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "High-speed low forward sprint dashing to the right."
+    },
+    {
+      "pose_id": "action_jump_kick",
+      "file": "action_jump_kick.png",
+      "category": "action",
+      "subjects": 1,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Airborne flying kick with lead leg extended high and rear knee tucked."
+    },
+    {
+      "pose_id": "action_guard_block",
+      "file": "action_guard_block.png",
+      "category": "action",
+      "subjects": 1,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Low braced defensive guard with forearms shielding face and chest."
+    },
+    {
+      "pose_id": "action_clash_two",
+      "file": "action_clash_two.png",
+      "category": "action",
+      "subjects": 2,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "Two combatants clashing center-frame in close-quarters combat."
+    },
+    {
+      "pose_id": "action_low_crouch_ready",
+      "file": "action_low_crouch_ready.png",
+      "category": "action",
+      "subjects": 1,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Deep crouched predatory ready stance with one hand touching the ground."
+    },
+    {
+      "pose_id": "action_cast_energy",
+      "file": "action_cast_energy.png",
+      "category": "action",
+      "subjects": 1,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Dramatic energy/spell release with both arms thrust forward and wide stance."
+    },
+    {
+      "pose_id": "action_back_to_back",
+      "file": "action_back_to_back.png",
+      "category": "action",
+      "subjects": 2,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Two allies standing back-to-back in combat readiness facing outward."
+    },
+    {
+      "pose_id": "intimate_hug_front",
+      "file": "intimate_hug_front.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Two figures standing in a tight face-to-face embrace."
+    },
+    {
+      "pose_id": "intimate_wall_pin",
+      "file": "intimate_wall_pin.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Wall pin (kabedon): taller figure leaning in with hand braced on wall."
+    },
+    {
+      "pose_id": "intimate_hold_hands",
+      "file": "intimate_hold_hands.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "Two figures standing side-by-side holding hands in the center."
+    },
+    {
+      "pose_id": "intimate_carry_princess",
+      "file": "intimate_carry_princess.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "Princess carry: standing figure cradling second figure horizontally."
+    },
+    {
+      "pose_id": "intimate_lap_sit",
+      "file": "intimate_lap_sit.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "One figure seated upright while second figure sits closely on their lap."
+    },
+    {
+      "pose_id": "intimate_back_hug",
+      "file": "intimate_back_hug.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "portrait",
+      "width": 896,
+      "height": 1152,
+      "description": "Rear figure hugging front figure from behind with arms wrapped at waist."
+    },
+    {
+      "pose_id": "intimate_bed_lean_over",
+      "file": "intimate_bed_lean_over.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "One figure reclining horizontally while partner leans closely over them."
+    },
+    {
+      "pose_id": "intimate_embrace_kneel",
+      "file": "intimate_embrace_kneel.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Two figures kneeling close together in a mutual embrace."
+    },
+    {
+      "pose_id": "intimate_side_lie_close",
+      "file": "intimate_side_lie_close.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "wide",
+      "width": 1152,
+      "height": 896,
+      "description": "Top-down view of two figures lying on their sides facing closely."
+    },
+    {
+      "pose_id": "intimate_chin_lift",
+      "file": "intimate_chin_lift.png",
+      "category": "intimate",
+      "subjects": 2,
+      "aspect": "square",
+      "width": 1024,
+      "height": 1024,
+      "description": "Close upper-body pose with one figure gently lifting the other's chin."
+    }
+  ]
+}
