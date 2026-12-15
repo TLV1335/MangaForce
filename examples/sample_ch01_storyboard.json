@@ -1,0 +1,297 @@
+{
+  "chapter_id": "sample_ch01",
+  "reading_order": "rtl",
+  "content_rating": "sfw",
+  "pages": [
+    {
+      "page_number": 1,
+      "layout": "4_panel_climax",
+      "panels": [
+        {
+          "panel_id": "p01_01",
+          "box": [0.0, 0.0, 1.0, 0.3],
+          "camera": "wide_establishing",
+          "pose_id": "dialogue_lean_railing",
+          "characters": ["minh_quan"],
+          "prompt_tags": "rainy night rooftop, neon city skyline below, steel railing, puddles, dramatic shadows",
+          "negative_tags": "daylight, sunny, bright colors",
+          "seed": 10101,
+          "sfx": "RÀO RÀO...",
+          "speedlines": false,
+          "speech_bubbles": [
+            {
+              "speaker": "Dẫn truyện",
+              "text": "Sân thượng Tháp Bạc — 23 giờ 55 phút, mưa như trút.",
+              "pos": "top_right",
+              "type": "narration"
+            },
+            {
+              "speaker": "Minh Quân",
+              "text": "Chỉ còn ba phút trước khi thang máy bị phong tỏa.",
+              "pos": "bottom_left",
+              "type": "thought",
+              "tail_x": 0.48,
+              "tail_y": 0.45
+            }
+          ]
+        },
+        {
+          "panel_id": "p01_02",
+          "box": [0.51, 0.32, 0.49, 0.32],
+          "camera": "medium_shot",
+          "pose_id": "dialogue_stand_front",
+          "characters": ["linh_chi"],
+          "prompt_tags": "stepping out of rooftop shadows, rain drops, holding short alloy dagger, cold gaze",
+          "negative_tags": "smiling, warm lighting",
+          "seed": 10102,
+          "sfx": "",
+          "speedlines": false,
+          "speech_bubbles": [
+            {
+              "speaker": "Linh Chi",
+              "text": "Đứng yên đó. Giao con chip ra ngay!",
+              "pos": "top_left",
+              "type": "speech",
+              "x": 0.28,
+              "y": 0.22,
+              "tail_x": 0.52,
+              "tail_y": 0.42
+            }
+          ]
+        },
+        {
+          "panel_id": "p01_03",
+          "box": [0.0, 0.32, 0.49, 0.32],
+          "camera": "over_shoulder",
+          "pose_id": "dialogue_turn_back",
+          "characters": ["minh_quan"],
+          "prompt_tags": "glancing sideways over shoulder, smirk, rain on coat, glowing data chip in hand",
+          "negative_tags": "chibi, cartoon",
+          "seed": 10103,
+          "sfx": "",
+          "speedlines": false,
+          "speech_bubbles": [
+            {
+              "speaker": "Minh Quân",
+              "text": "Cô vẫn thích xuất hiện từ góc khuất nhỉ, Linh Chi?",
+              "pos": "top_right",
+              "type": "speech",
+              "x": 0.72,
+              "y": 0.22,
+              "tail_x": 0.48,
+              "tail_y": 0.45
+            }
+          ]
+        },
+        {
+          "panel_id": "p01_04",
+          "box": [0.0, 0.66, 1.0, 0.34],
+          "camera": "wide_two_shot",
+          "pose_id": "dialogue_two_facing",
+          "characters": ["minh_quan", "linh_chi"],
+          "prompt_tags": "two rivals facing off across wet rooftop, heavy rain, tense standoff, lightning glow",
+          "negative_tags": "hugging, relaxed",
+          "seed": 10104,
+          "sfx": "ẦM...",
+          "speedlines": true,
+          "speech_bubbles": [
+            {
+              "speaker": "Linh Chi",
+              "text": "Đừng nhiều lời nữa!",
+              "pos": "top_left",
+              "type": "shout"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "page_number": 2,
+      "layout": "diagonal_action",
+      "panels": [
+        {
+          "panel_id": "p02_01",
+          "box": [0.0, 0.0, 1.0, 0.34],
+          "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 0.28], [0.0, 0.34]],
+          "camera": "dynamic_low_angle",
+          "pose_id": "action_sprint_dash",
+          "characters": ["linh_chi"],
+          "prompt_tags": "high speed dash through rain, glowing dagger thrust forward, flying water droplets",
+          "negative_tags": "static, standing still",
+          "seed": 20201,
+          "sfx": "VÙUU!",
+          "speedlines": true,
+          "speech_bubbles": [
+            {
+              "speaker": "Minh Quân",
+              "text": "Tốc độ này... cô ta định đoạt chip ngay lập tức!",
+              "pos": "top_right",
+              "type": "thought",
+              "tail_x": 0.62,
+              "tail_y": 0.55
+            }
+          ]
+        },
+        {
+          "panel_id": "p02_02",
+          "box": [0.0, 0.3, 1.0, 0.38],
+          "polygon": [[0.0, 0.36], [1.0, 0.3], [1.0, 0.62], [0.0, 0.68]],
+          "camera": "dutch_angle",
+          "pose_id": "action_dodge_lean",
+          "characters": ["minh_quan"],
+          "prompt_tags": "sharp sideways evade, blade slashing air inches from collar, intense motion blur",
+          "negative_tags": "stiff pose",
+          "seed": 20202,
+          "sfx": "XOẸT!",
+          "speedlines": true,
+          "speech_bubbles": [
+            {
+              "speaker": "Minh Quân",
+              "text": "Suýt chút nữa thì rách áo rồi!",
+              "pos": "bottom_left",
+              "type": "speech",
+              "x": 0.24,
+              "y": 0.72,
+              "tail_x": 0.45,
+              "tail_y": 0.48
+            }
+          ]
+        },
+        {
+          "panel_id": "p02_03",
+          "box": [0.51, 0.64, 0.49, 0.36],
+          "polygon": [[0.51, 0.67], [1.0, 0.64], [1.0, 1.0], [0.51, 1.0]],
+          "camera": "impact_medium",
+          "pose_id": "action_clash_two",
+          "characters": ["minh_quan", "linh_chi"],
+          "prompt_tags": "close quarters clash, fist blocked by dagger, shockwave ring in rainwater, sparks",
+          "negative_tags": "distant, calm",
+          "seed": 20203,
+          "sfx": "KENG!!",
+          "speedlines": true,
+          "speech_bubbles": [
+            {
+              "speaker": "Linh Chi",
+              "text": "Cậu mạnh lên rồi đấy, Minh Quân.",
+              "pos": "top_right",
+              "type": "speech",
+              "x": 0.72,
+              "y": 0.22,
+              "tail_x": 0.46,
+              "tail_y": 0.48
+            }
+          ]
+        },
+        {
+          "panel_id": "p02_04",
+          "box": [0.0, 0.67, 0.49, 0.33],
+          "polygon": [[0.0, 0.7], [0.49, 0.67], [0.49, 1.0], [0.0, 1.0]],
+          "camera": "close_up",
+          "pose_id": "dialogue_closeup_portrait",
+          "characters": ["minh_quan"],
+          "prompt_tags": "tight portrait in rain, serious sharp amber eyes, red spotlight glow on face",
+          "negative_tags": "full body",
+          "seed": 20204,
+          "sfx": "",
+          "speedlines": false,
+          "speech_bubbles": [
+            {
+              "speaker": "Minh Quân",
+              "text": "Nhìn xuống dưới đi, cả hai ta bị gài bẫy rồi!",
+              "pos": "top_left",
+              "type": "speech",
+              "x": 0.3,
+              "y": 0.24,
+              "tail_x": 0.54,
+              "tail_y": 0.56
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "page_number": 3,
+      "layout": "4_panel_climax",
+      "panels": [
+        {
+          "panel_id": "p03_01",
+          "box": [0.0, 0.0, 1.0, 0.32],
+          "camera": "wide_high_angle",
+          "pose_id": "action_guard_block",
+          "characters": ["linh_chi"],
+          "prompt_tags": "blinding helicopter searchlight beams, armed black-armored pursuers emerging from stairwell",
+          "negative_tags": "empty background",
+          "seed": 30301,
+          "sfx": "RẦM RẦM!",
+          "speedlines": false,
+          "speech_bubbles": [
+            {
+              "speaker": "Dẫn truyện",
+              "text": "Đèn pha đỏ rực quét ngang sân thượng cùng trực thăng.",
+              "pos": "top_right",
+              "type": "narration"
+            },
+            {
+              "speaker": "Linh Chi",
+              "text": "Phù hiệu đó... là đội thanh trừng nội bộ!",
+              "pos": "bottom_left",
+              "type": "thought",
+              "tail_x": 0.48,
+              "tail_y": 0.48
+            }
+          ]
+        },
+        {
+          "panel_id": "p03_02",
+          "box": [0.0, 0.34, 1.0, 0.34],
+          "camera": "medium_two_shot",
+          "pose_id": "action_back_to_back",
+          "characters": ["minh_quan", "linh_chi"],
+          "prompt_tags": "standing back to back surrounded by enemies, short sword and dagger drawn, fierce focus",
+          "negative_tags": "sitting, peaceful",
+          "seed": 30302,
+          "sfx": "KÍCH!",
+          "speedlines": true,
+          "speech_bubbles": [
+            {
+              "speaker": "Minh Quân",
+              "text": "Gác chuyện cũ lại! Cùng tôi mở đường máu!",
+              "pos": "top_right",
+              "type": "shout"
+            },
+            {
+              "speaker": "Linh Chi",
+              "text": "Đừng làm vướng chân tôi là được.",
+              "pos": "bottom_left",
+              "type": "speech",
+              "x": 0.25,
+              "y": 0.78,
+              "tail_x": 0.42,
+              "tail_y": 0.52
+            }
+          ]
+        },
+        {
+          "panel_id": "p03_03",
+          "box": [0.0, 0.7, 1.0, 0.3],
+          "camera": "dramatic_wide_climax",
+          "pose_id": "action_sword_slash",
+          "characters": ["minh_quan", "linh_chi"],
+          "prompt_tags": "leaping toward rooftop edge under bright lightning bolt, heavy rain, epic climax silhouette",
+          "negative_tags": "indoors, low contrast",
+          "seed": 30303,
+          "sfx": "ĐOÀNG!!",
+          "speedlines": true,
+          "speech_bubbles": [
+            {
+              "speaker": "Dẫn truyện",
+              "text": "Hai bóng người lao thẳng vào màn mưa rực ánh chớp.",
+              "pos": "bottom_right",
+              "type": "narration"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
