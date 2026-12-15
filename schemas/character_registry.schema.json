@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MangaCharacterRegistry",
+  "type": "object",
+  "required": ["story_title", "characters"],
+  "properties": {
+    "story_title": { "type": "string" },
+    "characters": {
+      "type": "object",
+      "patternProperties": {
+        "^[a-z0-9_]+$": {
+          "type": "object",
+          "required": ["name", "kind", "prompt_tags"],
+          "properties": {
+            "name": { "type": "string" },
+            "kind": { "type": "string", "enum": ["anime_tag", "oc"] },
+            "prompt_tags": { "type": "string" },
+            "danbooru_tag": { "type": "string" },
+            "appearance_tags": { "type": "string" },
+            "default_outfit": { "type": "string" },
+            "ref_image": {
+              "type": "string",
+              "pattern": "^\\.mangaforge/characters/refs/.+$",
+              "description": "Relative path under .mangaforge/characters/refs/"
+            },
+            "notes": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

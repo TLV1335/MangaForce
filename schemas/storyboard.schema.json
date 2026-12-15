@@ -6,6 +6,7 @@
   "properties": {
     "chapter_id": { "type": "string" },
     "reading_order": { "type": "string", "enum": ["rtl", "ltr"] },
+    "content_rating": { "type": "string", "enum": ["sfw", "nsfw"] },
     "pages": {
       "type": "array",
       "items": {
@@ -13,7 +14,17 @@
         "required": ["page_number", "layout", "panels"],
         "properties": {
           "page_number": { "type": "integer" },
-          "layout": { "type": "string", "enum": ["2x2", "top_wide_2_bottom", "3_rows_action", "4_panel_climax"] },
+          "layout": {
+            "type": "string",
+            "enum": [
+              "2x2",
+              "top_wide_2_bottom",
+              "3_rows_action",
+              "4_panel_climax",
+              "diagonal_action",
+              "custom"
+            ]
+          },
           "panels": {
             "type": "array",
             "items": {
@@ -21,17 +32,31 @@
               "required": ["panel_id", "box", "prompt_tags", "characters"],
               "properties": {
                 "panel_id": { "type": "string" },
+                "content_rating": { "type": "string", "enum": ["sfw", "nsfw"] },
                 "box": {
                   "type": "array",
-                  "items": { "type": "number" },
+                  "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
                   "minItems": 4,
                   "maxItems": 4,
                   "description": "[x_pct, y_pct, w_pct, h_pct] normalized 0.0-1.0"
+                },
+                "polygon": {
+                  "type": "array",
+                  "minItems": 3,
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "description": "Polygon vertices [[x, y], ...] normalized 0.0-1.0 for diagonal/polygonal cuts"
                 },
                 "camera": { "type": "string" },
                 "pose_id": { "type": "string" },
                 "characters": { "type": "array", "items": { "type": "string" } },
                 "prompt_tags": { "type": "string" },
+                "negative_tags": { "type": "string" },
+                "seed": { "type": "integer" },
                 "sfx": { "type": "string" },
                 "speedlines": { "type": "boolean" },
                 "speech_bubbles": {
@@ -42,7 +67,19 @@
                     "properties": {
                       "speaker": { "type": "string" },
                       "text": { "type": "string" },
-                      "pos": { "type": "string", "enum": ["top_right", "top_left", "bottom_right", "bottom_left"] }
+                      "pos": {
+                        "type": "string",
+                        "enum": ["top_right", "top_left", "bottom_right", "bottom_left", "custom"]
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": ["speech", "thought", "shout", "narration"],
+                        "default": "speech"
+                      },
+                      "x": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                      "y": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                      "tail_x": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                      "tail_y": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
                     }
                   }
                 }

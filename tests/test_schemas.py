@@ -1,0 +1,431 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+STORYBOARD_SCHEMA_PATH = ROOT / "schemas" / "storyboard.schema.json"
+REGISTRY_SCHEMA_PATH = ROOT / "schemas" / "character_registry.schema.json"
+DEMO_PAGE_PATH = ROOT / "examples" / "demo_page.json"
+DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema"
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    return data
+
+
+def _is_norm_number(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0.0 <= value <= 1.0
+
+
+def _is_strict_int(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int)
+
+
+def _validate_bubble(
+    bubble: Any,
+    bubble_schema: dict[str, Any],
+    prefix: str,
+) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(bubble, dict):
+        return [f"{prefix}: bubble must be an object"]
+
+    b_props = bubble_schema["properties"]
+    for req in bubble_schema["required"]:
+        if req not in bubble or not isinstance(bubble[req], str):
+            errors.append(f"{prefix}: missing or non-string required field '{req}'")
+
+    if "pos" in bubble and bubble["pos"] not in b_props["pos"]["enum"]:
+        errors.append(f"{prefix}.pos: invalid value {bubble['pos']!r}")
+
+    if "type" in bubble and bubble["type"] not in b_props["type"]["enum"]:
+        errors.append(f"{prefix}.type: invalid value {bubble['type']!r}")
+
+    for coord in ("x", "y", "tail_x", "tail_y"):
+        if coord in bubble and not _is_norm_number(bubble[coord]):
+            errors.append(f"{prefix}.{coord}: must be a number in 0.0..1.0")
+    return errors
+
+
+def _validate_panel(
+    panel: Any,
+    panel_schema: dict[str, Any],
+    prefix: str,
+) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(panel, dict):
+        return [f"{prefix}: panel must be an object"]
+
+    p_props = panel_schema["properties"]
+    for req in panel_schema["required"]:
+        if req not in panel:
+            errors.append(f"{prefix}: missing required field '{req}'")
+
+    if "panel_id" in panel and not isinstance(panel["panel_id"], str):
+        errors.append(f"{prefix}.panel_id: must be a string")
+    if "prompt_tags" in panel and not isinstance(panel["prompt_tags"], str):
+        errors.append(f"{prefix}.prompt_tags: must be a string")
+    if "negative_tags" in panel and not isinstance(panel["negative_tags"], str):
+        errors.append(f"{prefix}.negative_tags: must be a string")
+    if "seed" in panel and not _is_strict_int(panel["seed"]):
+        errors.append(f"{prefix}.seed: must be an integer")
+    if (
+        "content_rating" in panel
+        and panel["content_rating"] not in p_props["content_rating"]["enum"]
+    ):
+        errors.append(f"{prefix}.content_rating: invalid value {panel['content_rating']!r}")
+
+    if "characters" in panel:
+        chars = panel["characters"]
+        if not isinstance(chars, list) or not all(isinstance(c, str) for c in chars):
+            errors.append(f"{prefix}.characters: must be an array of strings")
+
+    if "box" in panel:
+        box = panel["box"]
+        if not isinstance(box, list) or len(box) != 4 or not all(_is_norm_number(v) for v in box):
+            errors.append(f"{prefix}.box: must be 4 numbers in 0.0..1.0")
+
+    if "polygon" in panel:
+        poly = panel["polygon"]
+        if not isinstance(poly, list) or len(poly) < 3:
+            errors.append(f"{prefix}.polygon: must be an array of at least 3 [x, y] points")
+        else:
+            for idx, pt in enumerate(poly):
+                if (
+                    not isinstance(pt, list)
+                    or len(pt) != 2
+                    or not all(_is_norm_number(v) for v in pt)
+                ):
+                    errors.append(f"{prefix}.polygon[{idx}]: must be 2 numbers in 0.0..1.0")
+
+    if "speech_bubbles" in panel:
+        bubbles = panel["speech_bubbles"]
+        bubble_schema = p_props["speech_bubbles"]["items"]
+        if not isinstance(bubbles, list):
+            errors.append(f"{prefix}.speech_bubbles: must be an array")
+        else:
+            for idx, bubble in enumerate(bubbles):
+                errors.extend(_validate_bubble(bubble, bubble_schema, f"{prefix}.bubbles[{idx}]"))
+
+    return errors
+
+
+def validate_storyboard(data: Any, schema: dict[str, Any]) -> list[str]:
+    """Validate a storyboard payload against schemas/storyboard.schema.json."""
+    if not isinstance(data, dict):
+        return ["root: must be an object"]
+
+    errors: list[str] = []
+    root_props = schema["properties"]
+    for req in schema["required"]:
+        if req not in data:
+            errors.append(f"root: missing required field '{req}'")
+
+    if "chapter_id" in data and not isinstance(data["chapter_id"], str):
+        errors.append("root.chapter_id: must be a string")
+    if "reading_order" in data and data["reading_order"] not in root_props["reading_order"]["enum"]:
+        errors.append(f"root.reading_order: invalid value {data['reading_order']!r}")
+    if (
+        "content_rating" in data
+        and data["content_rating"] not in root_props["content_rating"]["enum"]
+    ):
+        errors.append(f"root.content_rating: invalid value {data['content_rating']!r}")
+
+    pages = data.get("pages")
+    if pages is not None:
+        if not isinstance(pages, list):
+            errors.append("root.pages: must be an array")
+        else:
+            page_schema = root_props["pages"]["items"]
+            page_props = page_schema["properties"]
+            panel_schema = page_props["panels"]["items"]
+            for p_idx, page in enumerate(pages):
+                p_prefix = f"pages[{p_idx}]"
+                if not isinstance(page, dict):
+                    errors.append(f"{p_prefix}: must be an object")
+                    continue
+                for req in page_schema["required"]:
+                    if req not in page:
+                        errors.append(f"{p_prefix}: missing required field '{req}'")
+                if "page_number" in page and not _is_strict_int(page["page_number"]):
+                    errors.append(f"{p_prefix}.page_number: must be an integer")
+                if "layout" in page and page["layout"] not in page_props["layout"]["enum"]:
+                    errors.append(f"{p_prefix}.layout: invalid value {page['layout']!r}")
+                if "panels" in page:
+                    if not isinstance(page["panels"], list):
+                        errors.append(f"{p_prefix}.panels: must be an array")
+                    else:
+                        for pan_idx, panel in enumerate(page["panels"]):
+                            pan_prefix = f"{p_prefix}.panels[{pan_idx}]"
+                            errors.extend(_validate_panel(panel, panel_schema, pan_prefix))
+    return errors
+
+
+def validate_character_registry(data: Any, schema: dict[str, Any]) -> list[str]:
+    """Validate a character registry payload against schemas/character_registry.schema.json."""
+    if not isinstance(data, dict):
+        return ["root: must be an object"]
+
+    errors: list[str] = []
+    root_props = schema["properties"]
+    for req in schema["required"]:
+        if req not in data:
+            errors.append(f"root: missing required field '{req}'")
+    for extra in set(data) - set(root_props):
+        errors.append(f"root: unexpected property '{extra}'")
+
+    if "story_title" in data and not isinstance(data["story_title"], str):
+        errors.append("root.story_title: must be a string")
+
+    characters = data.get("characters")
+    if characters is None:
+        return errors
+    if not isinstance(characters, dict):
+        return [*errors, "root.characters: must be an object"]
+
+    pattern_map = root_props["characters"]["patternProperties"]
+    id_pattern_str, char_schema = next(iter(pattern_map.items()))
+    id_regex = re.compile(id_pattern_str)
+    char_props = char_schema["properties"]
+    ref_regex = re.compile(char_props["ref_image"]["pattern"])
+
+    for char_id, entry in characters.items():
+        if not isinstance(char_id, str) or not id_regex.match(char_id):
+            errors.append(f"characters.{char_id}: char_id must match {id_pattern_str}")
+            continue
+        if not isinstance(entry, dict):
+            errors.append(f"characters.{char_id}: must be an object")
+            continue
+        for req in char_schema["required"]:
+            if req not in entry or not isinstance(entry[req], str):
+                errors.append(f"characters.{char_id}: missing or non-string '{req}'")
+        for extra in set(entry) - set(char_props):
+            errors.append(f"characters.{char_id}: unexpected property '{extra}'")
+        if "kind" in entry and entry["kind"] not in char_props["kind"]["enum"]:
+            errors.append(f"characters.{char_id}.kind: invalid value {entry['kind']!r}")
+        for opt_str in ("danbooru_tag", "appearance_tags", "default_outfit", "notes"):
+            if opt_str in entry and not isinstance(entry[opt_str], str):
+                errors.append(f"characters.{char_id}.{opt_str}: must be a string")
+        if "ref_image" in entry:
+            ref = entry["ref_image"]
+            ref_pattern = char_props["ref_image"]["pattern"]
+            if not isinstance(ref, str) or not ref_regex.match(ref):
+                errors.append(f"characters.{char_id}.ref_image: must match {ref_pattern}")
+    return errors
+
+
+def test_storyboard_schema_structure() -> None:
+    schema = _load_json(STORYBOARD_SCHEMA_PATH)
+    assert schema["$schema"] == DRAFT_2020_12
+    assert schema["type"] == "object"
+    assert set(schema["required"]) == {"chapter_id", "reading_order", "pages"}
+
+    root_props = schema["properties"]
+    assert root_props["content_rating"]["enum"] == ["sfw", "nsfw"]
+
+    page_props = root_props["pages"]["items"]["properties"]
+    assert set(page_props["layout"]["enum"]) == {
+        "2x2",
+        "top_wide_2_bottom",
+        "3_rows_action",
+        "4_panel_climax",
+        "diagonal_action",
+        "custom",
+    }
+
+    panel_schema = page_props["panels"]["items"]
+    assert set(panel_schema["required"]) == {"panel_id", "box", "prompt_tags", "characters"}
+    panel_props = panel_schema["properties"]
+    assert panel_props["content_rating"]["enum"] == ["sfw", "nsfw"]
+    assert panel_props["box"]["minItems"] == 4
+    assert panel_props["box"]["maxItems"] == 4
+    assert panel_props["box"]["items"]["minimum"] == 0.0
+    assert panel_props["box"]["items"]["maximum"] == 1.0
+    assert panel_props["polygon"]["minItems"] == 3
+    assert panel_props["polygon"]["items"]["minItems"] == 2
+    assert panel_props["polygon"]["items"]["maxItems"] == 2
+    assert panel_props["seed"]["type"] == "integer"
+    assert panel_props["negative_tags"]["type"] == "string"
+
+    bubble_schema = panel_props["speech_bubbles"]["items"]
+    assert set(bubble_schema["required"]) == {"speaker", "text", "pos"}
+    bubble_props = bubble_schema["properties"]
+    assert bubble_props["pos"]["enum"] == [
+        "top_right",
+        "top_left",
+        "bottom_right",
+        "bottom_left",
+        "custom",
+    ]
+    assert bubble_props["type"]["enum"] == ["speech", "thought", "shout", "narration"]
+    for coord in ("x", "y", "tail_x", "tail_y"):
+        assert bubble_props[coord]["type"] == "number"
+        assert bubble_props[coord]["minimum"] == 0.0
+        assert bubble_props[coord]["maximum"] == 1.0
+
+
+def test_character_registry_schema_structure() -> None:
+    schema = _load_json(REGISTRY_SCHEMA_PATH)
+    assert schema["$schema"] == DRAFT_2020_12
+    assert schema["type"] == "object"
+    assert set(schema["required"]) == {"story_title", "characters"}
+
+    chars_schema = schema["properties"]["characters"]
+    assert chars_schema["additionalProperties"] is False
+    assert "^[a-z0-9_]+$" in chars_schema["patternProperties"]
+
+    char_obj = chars_schema["patternProperties"]["^[a-z0-9_]+$"]
+    assert set(char_obj["required"]) == {"name", "kind", "prompt_tags"}
+    char_props = char_obj["properties"]
+    assert char_props["kind"]["enum"] == ["anime_tag", "oc"]
+    for expected in (
+        "danbooru_tag",
+        "appearance_tags",
+        "default_outfit",
+        "ref_image",
+        "notes",
+    ):
+        assert expected in char_props
+
+
+def test_demo_page_conforms_to_v1_storyboard_schema() -> None:
+    schema = _load_json(STORYBOARD_SCHEMA_PATH)
+    demo = _load_json(DEMO_PAGE_PATH)
+    assert demo["content_rating"] == "sfw"
+    errors = validate_storyboard(demo, schema)
+    assert errors == [], f"Unexpected validation errors: {errors}"
+
+
+def test_storyboard_v1_features_and_invalid_cases() -> None:
+    schema = _load_json(STORYBOARD_SCHEMA_PATH)
+    valid_v1 = {
+        "chapter_id": "ch_20",
+        "reading_order": "rtl",
+        "content_rating": "sfw",
+        "pages": [
+            {
+                "page_number": 1,
+                "layout": "diagonal_action",
+                "panels": [
+                    {
+                        "panel_id": "p01_01",
+                        "content_rating": "nsfw",
+                        "box": [0.0, 0.0, 1.0, 0.5],
+                        "polygon": [[0.0, 0.0], [1.0, 0.0], [0.85, 0.5], [0.0, 0.4]],
+                        "characters": ["hieu_titan_mk2"],
+                        "prompt_tags": "monochrome, manga, dynamic slash",
+                        "negative_tags": "color, blurry",
+                        "seed": 42,
+                        "speech_bubbles": [
+                            {
+                                "speaker": "Hiếu",
+                                "text": "Cẩn thận!",
+                                "pos": "custom",
+                                "type": "thought",
+                                "x": 0.25,
+                                "y": 0.3,
+                                "tail_x": 0.5,
+                                "tail_y": 0.65,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    assert validate_storyboard(valid_v1, schema) == []
+
+    bad_payload = {
+        "chapter_id": "ch_bad",
+        "reading_order": "rtl",
+        "content_rating": "r18",
+        "pages": [
+            {
+                "page_number": 1,
+                "layout": "invalid_layout",
+                "panels": [
+                    {
+                        "panel_id": "p01_01",
+                        "box": [-0.1, 0.0, 1.2, 0.5],
+                        "polygon": [[0.0, 0.0], [1.5, 0.0]],
+                        "characters": ["ok"],
+                        "prompt_tags": "manga",
+                        "seed": True,
+                        "speech_bubbles": [
+                            {
+                                "speaker": "A",
+                                "text": "B",
+                                "pos": "center",
+                                "type": "whisper",
+                                "x": 1.2,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    errors = validate_storyboard(bad_payload, schema)
+    assert any("content_rating" in e for e in errors)
+    assert any("layout" in e for e in errors)
+    assert any(".box" in e for e in errors)
+    assert any(".polygon" in e for e in errors)
+    assert any(".seed" in e for e in errors)
+    assert any(".pos" in e for e in errors)
+    assert any(".type" in e for e in errors)
+    assert any(".x" in e for e in errors)
+
+
+def test_character_registry_valid_and_invalid_cases() -> None:
+    schema = _load_json(REGISTRY_SCHEMA_PATH)
+    sample_registry = {
+        "story_title": "Bí Ẩn Làng Lá",
+        "characters": {
+            "hyuga_hinata": {
+                "name": "Hyuga Hinata",
+                "kind": "anime_tag",
+                "danbooru_tag": "hyuuga_hinata",
+                "prompt_tags": "1girl, hyuuga_hinata, lavender_eyes, long_hair",
+                "default_outfit": "purple_hoodie, dark_pants",
+                "notes": "Canon Naruto character",
+            },
+            "hieu_titan_mk2": {
+                "name": "Hiếu (Titan MK2)",
+                "kind": "oc",
+                "prompt_tags": "1boy, glowing_visor, tactical_coat",
+                "appearance_tags": "short_black_hair, sharp_eyes, cyber_visor",
+                "default_outfit": "dark_tactical_trenchcoat",
+                "ref_image": ".mangaforge/characters/refs/hieu_titan_mk2.png",
+                "notes": "Protagonist OC",
+            },
+        },
+    }
+    assert validate_character_registry(sample_registry, schema) == []
+
+    bad_registry = {
+        "story_title": "Test",
+        "characters": {
+            "Invalid-ID": {
+                "name": "Bad",
+                "kind": "oc",
+                "prompt_tags": "1boy",
+            },
+            "valid_oc": {
+                "name": "Bad OC",
+                "kind": "lora_only",
+                "prompt_tags": "1girl",
+                "ref_image": "refs/outside.png",
+                "unexpected": "nope",
+            },
+        },
+    }
+    errors = validate_character_registry(bad_registry, schema)
+    assert any("Invalid-ID" in e for e in errors)
+    assert any("valid_oc.kind" in e for e in errors)
+    assert any("valid_oc.ref_image" in e for e in errors)
+    assert any("unexpected property" in e for e in errors)

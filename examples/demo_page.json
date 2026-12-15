@@ -1,6 +1,7 @@
 {
   "chapter_id": "demo_ch18_breakout",
   "reading_order": "rtl",
+  "content_rating": "sfw",
   "pages": [
     {
       "page_number": 1,
@@ -19,7 +20,8 @@
             {
               "speaker": "Kakashi",
               "text": "Kẻ xâm nhập kia! Bỏ Hinata xuống ngay lập tức!",
-              "pos": "top_left"
+              "pos": "top_left",
+              "type": "shout"
             }
           ]
         },
@@ -36,7 +38,8 @@
             {
               "speaker": "Hinata",
               "text": "Anh Hiếu... bên trái có ba tên ẩn dưới nước!",
-              "pos": "top_right"
+              "pos": "top_right",
+              "type": "speech"
             }
           ]
         },
@@ -53,7 +56,8 @@
             {
               "speaker": "Hiếu",
               "text": "Làm tốt lắm, vợ yêu.",
-              "pos": "bottom_left"
+              "pos": "bottom_left",
+              "type": "speech"
             }
           ]
         },
@@ -70,7 +74,8 @@
             {
               "speaker": "Hiếu",
               "text": "Đi thôi Hinata — về nhà thật sự của chúng ta nào.",
-              "pos": "top_right"
+              "pos": "top_right",
+              "type": "speech"
             }
           ]
         }
