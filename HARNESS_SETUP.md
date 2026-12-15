@@ -22,7 +22,7 @@ Tài liệu vận hành tất định (deterministic runbook) giúp các model g
   ```yaml
   ---
   description: Mô tả ngắn phạm vi áp dụng
-  globs: ["scripts/**/*.py"]
+  globs: "scripts/**/*.py"
   alwaysApply: false
   ---
   ```

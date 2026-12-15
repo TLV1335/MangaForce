@@ -1,6 +1,6 @@
 ---
 description: "Local Web Reviewer UI and HTTP server conventions"
-globs: ["web/**/*", "scripts/reviewer_server.py"]
+globs: "web/**/*, scripts/reviewer_server.py"
 alwaysApply: false
 ---
 

@@ -1,6 +1,6 @@
 ---
 description: "Python coding, typing, and testing conventions for MangaForge scripts and tests"
-globs: ["scripts/**/*.py", "tests/**/*.py"]
+globs: "scripts/**/*.py, tests/**/*.py"
 alwaysApply: false
 ---
 

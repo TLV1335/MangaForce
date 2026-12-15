@@ -1,6 +1,6 @@
 ---
 description: "Kaggle notebook and ComfyUI API workflow guardrails"
-globs: ["kaggle/**/*", "workflows/**/*.json"]
+globs: "kaggle/**/*, workflows/**/*.json"
 alwaysApply: false
 ---
 

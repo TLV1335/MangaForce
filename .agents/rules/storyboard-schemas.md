@@ -1,6 +1,6 @@
 ---
 description: "Schema and storyboard skill rules for MangaForge JSON specs and skills"
-globs: ["schemas/**/*.json", "examples/**/*.json", ".agents/skills/**/*.md", "skills/**/*.md"]
+globs: "schemas/**/*.json, examples/**/*.json, .agents/skills/**/*.md, skills/**/*.md"
 alwaysApply: false
 ---
 
