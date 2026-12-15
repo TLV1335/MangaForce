@@ -109,6 +109,8 @@ def test_manga_panel_api_nodes_and_bindings() -> None:
         "14": "UltralyticsDetectorProvider",
         "15": "FaceDetailer",
         "16": "SaveImage",
+        "17": "ModelSamplingDiscrete",
+        "18": "RescaleCFG",
     }
     assert set(wf.keys()) == set(expected_types.keys())
     for node_id, class_type in expected_types.items():
@@ -124,7 +126,11 @@ def test_manga_panel_api_nodes_and_bindings() -> None:
         "clip": ["1", 1],
     }
     assert wf["3"]["inputs"] == {
-        "text": "color, 3d, photorealistic, blurry, bad anatomy, extra limbs, watermark, text",
+        "text": (
+            "color, colorful, 3d, photorealistic, blurry, lowres, worst quality, bad quality, "
+            "bad anatomy, extra limbs, messy lines, abstract, dark blob, oversaturated, "
+            "watermark, text, signature"
+        ),
         "clip": ["1", 1],
     }
     assert wf["4"]["inputs"] == {"width": 896, "height": 1152, "batch_size": 1}
@@ -146,7 +152,7 @@ def test_manga_panel_api_nodes_and_bindings() -> None:
     assert wf["10"]["inputs"]["image"] == "placeholder_oc.png"
 
     assert wf["11"]["inputs"] == {
-        "model": ["1", 0],
+        "model": ["18", 0],
         "ipadapter": ["8", 0],
         "image": ["10", 0],
         "clip_vision": ["9", 0],
@@ -154,15 +160,15 @@ def test_manga_panel_api_nodes_and_bindings() -> None:
         "weight_type": "linear",
         "combine_embeds": "concat",
         "start_at": 0.0,
-        "end_at": 0.85,
+        "end_at": 0.75,
         "embeds_scaling": "V only",
     }
 
     assert wf["12"]["inputs"] == {
         "seed": 42,
-        "steps": 24,
-        "cfg": 6.5,
-        "sampler_name": "euler_ancestral",
+        "steps": 28,
+        "cfg": 5.0,
+        "sampler_name": "euler",
         "scheduler": "normal",
         "denoise": 1.0,
         "model": ["11", 0],
@@ -191,6 +197,15 @@ def test_manga_panel_api_nodes_and_bindings() -> None:
         "filename_prefix": "mangaforge_panel",
         "images": ["15", 0],
     }
+    assert wf["17"]["inputs"] == {
+        "model": ["1", 0],
+        "sampling": "v_prediction",
+        "zsnr": True,
+    }
+    assert wf["18"]["inputs"] == {
+        "model": ["17", 0],
+        "multiplier": 0.7,
+    }
 
 
 def test_oc_ref_api_nodes_and_bindings() -> None:
@@ -204,6 +219,8 @@ def test_oc_ref_api_nodes_and_bindings() -> None:
         "5": "KSampler",
         "6": "VAEDecode",
         "7": "SaveImage",
+        "8": "ModelSamplingDiscrete",
+        "9": "RescaleCFG",
     }
     assert set(wf.keys()) == set(expected_types.keys())
     for node_id, class_type in expected_types.items():
@@ -217,12 +234,12 @@ def test_oc_ref_api_nodes_and_bindings() -> None:
     assert wf["4"]["inputs"] == {"width": 896, "height": 1152, "batch_size": 1}
     assert wf["5"]["inputs"] == {
         "seed": 1001,
-        "steps": 26,
-        "cfg": 6.5,
-        "sampler_name": "euler_ancestral",
+        "steps": 28,
+        "cfg": 5.0,
+        "sampler_name": "euler",
         "scheduler": "normal",
         "denoise": 1.0,
-        "model": ["1", 0],
+        "model": ["9", 0],
         "positive": ["2", 0],
         "negative": ["3", 0],
         "latent_image": ["4", 0],
@@ -231,4 +248,13 @@ def test_oc_ref_api_nodes_and_bindings() -> None:
     assert wf["7"]["inputs"] == {
         "filename_prefix": "mangaforge_oc_ref",
         "images": ["6", 0],
+    }
+    assert wf["8"]["inputs"] == {
+        "model": ["1", 0],
+        "sampling": "v_prediction",
+        "zsnr": True,
+    }
+    assert wf["9"]["inputs"] == {
+        "model": ["8", 0],
+        "multiplier": 0.7,
     }

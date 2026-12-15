@@ -12,7 +12,6 @@ import argparse
 import copy
 import hashlib
 import json
-import math
 import mimetypes
 import os
 import time
@@ -27,7 +26,14 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 ROOT = PLUGIN_ROOT
 PAGE_W = 1600
 PAGE_H = 2260
-MANGA_STYLE_TAGS: tuple[str, ...] = ("monochrome", "greyscale", "manga", "ink", "screentone")
+MANGA_STYLE_TAGS: tuple[str, ...] = (
+    "monochrome",
+    "greyscale",
+    "manga",
+    "ink",
+    "screentone",
+    "clean lineart",
+)
 DEFAULT_NEGATIVE_PROMPT = (
     "color, 3d, photorealistic, blurry, bad anatomy, extra limbs, watermark, text"
 )
@@ -95,12 +101,10 @@ def merge_tags(*groups: str) -> str:
 
 
 def ensure_manga_style_tags(prompt: str) -> str:
-    """Prepend missing monochrome manga style tags to a prompt string."""
+    """Prepend missing monochrome manga style tags and deduplicate tags."""
     existing = {tag.lower() for tag in _split_tags(prompt)}
     missing = [tag for tag in MANGA_STYLE_TAGS if tag.lower() not in existing]
-    if not missing:
-        return prompt
-    return merge_tags(*missing, prompt)
+    return merge_tags(*missing, prompt) if missing else merge_tags(prompt)
 
 
 def build_panel_prompt(
@@ -115,22 +119,38 @@ def build_panel_prompt(
 
     if registry is None:
         chars = ", ".join(str(c) for c in panel.get("characters", []))
-        base = ", ".join(part for part in [chars, cam, tags] if part)
+        base = merge_tags(chars, cam, tags)
         if effective_rating == "nsfw":
             return merge_tags(base, "nsfw")
         return base
 
     char_map = registry.get("characters", {}) if isinstance(registry, dict) else {}
+    panel_chars = [str(raw_id) for raw_id in panel.get("characters", [])]
+    is_multi_char = len(panel_chars) >= 2
+    panel_tag_keys = {tag.lower() for tag in _split_tags(tags)}
     expanded_chars: list[str] = []
-    for raw_id in panel.get("characters", []):
-        cid = str(raw_id)
+    for cid in panel_chars:
         entry = char_map.get(cid) if isinstance(char_map, dict) else None
         if isinstance(entry, dict):
-            expanded = merge_tags(
-                str(entry.get("danbooru_tag", "")),
-                str(entry.get("prompt_tags", "")),
-                str(entry.get("appearance_tags", "")),
-            )
+            kind = str(entry.get("kind", "")).lower()
+            if kind == "anime_tag":
+                groups = [
+                    str(entry.get("danbooru_tag", "")),
+                    str(entry.get("prompt_tags", "")),
+                ]
+                if not is_multi_char:
+                    groups.append(str(entry.get("appearance_tags", "")))
+                expanded = merge_tags(*groups)
+            else:
+                raw_appearance = str(entry.get("appearance_tags", "")).strip()
+                filtered_appearance = ", ".join(
+                    tag for tag in _split_tags(raw_appearance) if tag.lower() not in panel_tag_keys
+                )
+                expanded = merge_tags(
+                    str(entry.get("danbooru_tag", "")),
+                    str(entry.get("prompt_tags", "")),
+                    filtered_appearance,
+                )
             expanded_chars.append(expanded if expanded else cid)
         else:
             expanded_chars.append(cid)
@@ -184,17 +204,22 @@ def select_primary_oc_ref(
 
 
 def compute_panel_dimensions(panel: dict[str, Any]) -> tuple[int, int]:
-    """Compute SDXL-friendly (multiples of 64) latent dimensions preserving panel aspect ratio."""
+    """Map panel aspect ratio to SDXL-native latent resolution buckets."""
     box = panel.get("box", [0.0, 0.0, 0.5, 0.5])
     w_pct = max(float(box[2]), 0.1) if len(box) >= 4 else 0.5
     h_pct = max(float(box[3]), 0.1) if len(box) >= 4 else 0.5
-    aspect = (w_pct * PAGE_W) / (h_pct * PAGE_H)
-    target_pixels = 1024 * 1024
-    raw_w = math.sqrt(target_pixels * aspect)
-    raw_h = math.sqrt(target_pixels / aspect)
-    width = max(512, min(1536, round(raw_w / 64) * 64))
-    height = max(512, min(1536, round(raw_h / 64) * 64))
-    return width, height
+    pixel_w = w_pct * PAGE_W
+    pixel_h = h_pct * PAGE_H
+    ratio = pixel_w / pixel_h
+    if ratio >= 1.55:
+        return (1344, 768)
+    if ratio >= 1.18:
+        return (1152, 896)
+    if ratio >= 0.85:
+        return (1024, 1024)
+    if ratio >= 0.65:
+        return (896, 1152)
+    return (768, 1344)
 
 
 def request_with_retry(
@@ -291,6 +316,7 @@ def bind_panel_workflow(
     seed: int,
     pose_filename: str | None = None,
     oc_ref_filename: str | None = None,
+    oc_weight: float = 0.75,
 ) -> dict[str, Any]:
     """Deep-copy manga_panel_api workflow and bind prompt, pose, OC ref, and sampler nodes."""
     wf = copy.deepcopy(workflow)
@@ -307,7 +333,7 @@ def bind_panel_workflow(
         wf["10"]["inputs"]["image"] = oc_ref_filename
     elif pose_filename:
         wf["10"]["inputs"]["image"] = pose_filename
-    wf["11"]["inputs"]["weight"] = 0.75 if oc_ref_filename else 0.0
+    wf["11"]["inputs"]["weight"] = oc_weight if oc_ref_filename else 0.0
     wf["12"]["inputs"]["seed"] = seed
     wf["15"]["inputs"]["seed"] = seed
     panel_id = str(panel.get("panel_id", "panel"))
@@ -512,6 +538,7 @@ def render_storyboard(
 
             pose_filename = upload_image(server_url, pose_path) if pose_path else None
             oc_ref_filename = upload_image(server_url, oc_ref_path) if oc_ref_path else None
+            oc_weight = 0.45 if len(panel.get("characters", [])) >= 2 else 0.75
             bound_wf = bind_panel_workflow(
                 workflow=wf_template,
                 panel=panel,
@@ -522,6 +549,7 @@ def render_storyboard(
                 seed=seed,
                 pose_filename=pose_filename,
                 oc_ref_filename=oc_ref_filename,
+                oc_weight=oc_weight,
             )
             if not use_facedetailer:
                 bound_wf.pop("14", None)

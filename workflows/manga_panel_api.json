@@ -21,7 +21,7 @@
   "3": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "color, 3d, photorealistic, blurry, bad anatomy, extra limbs, watermark, text",
+      "text": "color, colorful, 3d, photorealistic, blurry, lowres, worst quality, bad quality, bad anatomy, extra limbs, messy lines, abstract, dark blob, oversaturated, watermark, text, signature",
       "clip": ["1", 1]
     },
     "_meta": {
@@ -102,7 +102,7 @@
   "11": {
     "class_type": "IPAdapterAdvanced",
     "inputs": {
-      "model": ["1", 0],
+      "model": ["18", 0],
       "ipadapter": ["8", 0],
       "image": ["10", 0],
       "clip_vision": ["9", 0],
@@ -110,7 +110,7 @@
       "weight_type": "linear",
       "combine_embeds": "concat",
       "start_at": 0.0,
-      "end_at": 0.85,
+      "end_at": 0.75,
       "embeds_scaling": "V only"
     },
     "_meta": {
@@ -121,9 +121,9 @@
     "class_type": "KSampler",
     "inputs": {
       "seed": 42,
-      "steps": 24,
-      "cfg": 6.5,
-      "sampler_name": "euler_ancestral",
+      "steps": 28,
+      "cfg": 5.0,
+      "sampler_name": "euler",
       "scheduler": "normal",
       "denoise": 1.0,
       "model": ["11", 0],
@@ -203,6 +203,27 @@
     },
     "_meta": {
       "title": "Save Panel Image"
+    }
+  },
+  "17": {
+    "class_type": "ModelSamplingDiscrete",
+    "inputs": {
+      "model": ["1", 0],
+      "sampling": "v_prediction",
+      "zsnr": true
+    },
+    "_meta": {
+      "title": "V-Prediction Sampling"
+    }
+  },
+  "18": {
+    "class_type": "RescaleCFG",
+    "inputs": {
+      "model": ["17", 0],
+      "multiplier": 0.7
+    },
+    "_meta": {
+      "title": "Rescale CFG"
     }
   }
 }

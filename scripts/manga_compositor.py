@@ -52,7 +52,7 @@ def load_font(size: int) -> FontType:
 def normalize_bw_panel(img: Image.Image) -> Image.Image:
     """Normalize a panel image to monochrome B&W ink RGB with autocontrast."""
     gray = ImageOps.grayscale(img)
-    contrasted = ImageOps.autocontrast(gray, cutoff=2)
+    contrasted = ImageOps.autocontrast(gray, cutoff=0.5)
     return contrasted.convert("RGB")
 
 

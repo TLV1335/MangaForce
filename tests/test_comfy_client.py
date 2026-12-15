@@ -19,6 +19,8 @@ from scripts.comfy_client import (
     ROOT,
     build_panel_prompt,
     check_server_health,
+    compute_panel_dimensions,
+    ensure_manga_style_tags,
     render_storyboard,
     request_with_retry,
     select_primary_oc_ref,
@@ -200,16 +202,79 @@ def test_build_panel_prompt_with_registry_and_select_primary_oc(tmp_path: Path) 
     }
 
     prompt = build_panel_prompt(panel, registry=registry)
-    for tag in ("monochrome", "greyscale", "manga", "ink", "screentone"):
+    for tag in ("monochrome", "greyscale", "manga", "ink", "screentone", "clean lineart"):
         assert tag in prompt
     assert "hyuga_hinata" in prompt
     assert "lavender eyes" in prompt
+    assert "dark blue hair" not in prompt
     assert "glowing visor" in prompt
     assert "dark coat" in prompt
     assert "rainy rooftop" in prompt
 
     selected = select_primary_oc_ref(panel, registry, tmp_path)
     assert selected == ref1
+
+
+def test_prompt_dedup_and_solo_vs_multi_character_tags() -> None:
+    registry = {
+        "characters": {
+            "nami": {
+                "kind": "anime_tag",
+                "danbooru_tag": "nami_(one_piece)",
+                "prompt_tags": "1girl, orange hair",
+                "appearance_tags": "bikini top, log pose",
+            },
+            "hieu_oc": {
+                "kind": "oc",
+                "prompt_tags": "1boy, glowing visor",
+                "appearance_tags": "dark coat, sharp eyes",
+            },
+        }
+    }
+    solo_panel = {
+        "characters": ["nami"],
+        "prompt_tags": "1girl, Monochrome, stormy sea",
+    }
+    solo_prompt = build_panel_prompt(solo_panel, registry=registry)
+    solo_tags = [t.strip().lower() for t in solo_prompt.split(",")]
+    assert solo_tags.count("1girl") == 1
+    assert solo_tags.count("monochrome") == 1
+    assert "bikini top" in solo_tags
+    assert "clean lineart" in solo_tags
+
+    multi_panel = {
+        "characters": ["hieu_oc", "nami"],
+        "prompt_tags": "1boy, Dark Coat, monochrome, clean lineart, deck",
+    }
+    multi_prompt = ensure_manga_style_tags(build_panel_prompt(multi_panel, registry=registry))
+    multi_tags = [t.strip().lower() for t in multi_prompt.split(",")]
+    assert multi_tags.count("1boy") == 1
+    assert multi_tags.count("dark coat") == 1
+    assert multi_tags.count("monochrome") == 1
+    assert multi_tags.count("clean lineart") == 1
+    assert "bikini top" not in multi_tags
+    assert "sharp eyes" in multi_tags
+
+
+@pytest.mark.parametrize(
+    ("box", "expected"),
+    [
+        ([0.0, 0.0, 1.0, 0.15], (1344, 768)),
+        ([0.0, 0.0, 1.0, 0.35], (1344, 768)),
+        ([0.0, 0.0, 0.8, 0.45], (1152, 896)),
+        ([0.0, 0.0, 0.5, 0.35], (1024, 1024)),
+        ([0.0, 0.0, 0.5, 0.5], (896, 1152)),
+        ([0.0, 0.0, 0.15, 1.0], (768, 1344)),
+    ],
+)
+def test_compute_panel_dimensions_sdxl_buckets(
+    box: list[float],
+    expected: tuple[int, int],
+) -> None:
+    width, height = compute_panel_dimensions({"box": box})
+    assert (width, height) == expected
+    assert width < 1536
+    assert height < 1536
 
 
 def test_request_with_retry_handles_502_and_does_not_retry_404(
@@ -325,7 +390,7 @@ def test_render_storyboard_end_to_end_with_pose_oc_ref_and_502_retry(
     assert wf["5"]["inputs"]["image"] == "hero_stance.png"
     assert wf["7"]["inputs"]["strength"] == 0.85
     assert wf["10"]["inputs"]["image"] == "hieu_oc.png"
-    assert wf["11"]["inputs"]["weight"] == 0.75
+    assert wf["11"]["inputs"]["weight"] == 0.45
     assert wf["12"]["inputs"]["seed"] == 12345
     assert wf["15"]["inputs"]["seed"] == 12345
     assert wf["16"]["inputs"]["filename_prefix"] == "mangaforge_p01_01"
@@ -392,6 +457,74 @@ def test_render_storyboard_single_panel_reroll_and_seed_override(
     assert wf["11"]["inputs"]["weight"] == 0.0
     assert wf["12"]["inputs"]["seed"] == 9999
     assert wf["15"]["inputs"]["seed"] == 9999
+
+
+def test_render_storyboard_solo_oc_uses_higher_weight(
+    tmp_path: Path,
+    mock_comfy: tuple[_MockComfyState, str],
+) -> None:
+    state, server_url = mock_comfy
+
+    oc_ref = tmp_path / ".mangaforge" / "characters" / "refs" / "hieu_oc.png"
+    oc_ref.parent.mkdir(parents=True, exist_ok=True)
+    oc_ref.write_bytes(_make_png_bytes())
+
+    reg_path = tmp_path / ".mangaforge" / "characters" / "registry.json"
+    reg_path.write_text(
+        json.dumps(
+            {
+                "story_title": "Solo OC Test",
+                "characters": {
+                    "hieu_oc": {
+                        "name": "Hieu",
+                        "kind": "oc",
+                        "prompt_tags": "1boy, glowing visor",
+                        "ref_image": ".mangaforge/characters/refs/hieu_oc.png",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    sb_path = tmp_path / "storyboard.json"
+    sb_path.write_text(
+        json.dumps(
+            {
+                "chapter_id": "ch01",
+                "reading_order": "rtl",
+                "pages": [
+                    {
+                        "page_number": 1,
+                        "layout": "2x2",
+                        "panels": [
+                            {
+                                "panel_id": "p01_01",
+                                "box": [0.0, 0.0, 0.5, 0.5],
+                                "characters": ["hieu_oc"],
+                                "prompt_tags": "rooftop portrait",
+                                "seed": 42,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    render_storyboard(
+        storyboard_path=sb_path,
+        server_url=server_url,
+        workflow_path=ROOT / "workflows" / "manga_panel_api.json",
+        registry_path=reg_path,
+        workspace_dir=tmp_path,
+        out_dir=tmp_path / "out" / "panels",
+        poll_interval=0.01,
+    )
+
+    assert len(state.queued_payloads) == 1
+    wf = state.queued_payloads[0]["prompt"]
+    assert wf["11"]["inputs"]["weight"] == 0.75
 
 
 def test_generate_char_ref_updates_registry_and_downloads_png(

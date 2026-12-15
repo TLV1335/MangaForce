@@ -43,12 +43,12 @@
     "class_type": "KSampler",
     "inputs": {
       "seed": 1001,
-      "steps": 26,
-      "cfg": 6.5,
-      "sampler_name": "euler_ancestral",
+      "steps": 28,
+      "cfg": 5.0,
+      "sampler_name": "euler",
       "scheduler": "normal",
       "denoise": 1.0,
-      "model": ["1", 0],
+      "model": ["9", 0],
       "positive": ["2", 0],
       "negative": ["3", 0],
       "latent_image": ["4", 0]
@@ -75,6 +75,27 @@
     },
     "_meta": {
       "title": "Save OC Reference"
+    }
+  },
+  "8": {
+    "class_type": "ModelSamplingDiscrete",
+    "inputs": {
+      "model": ["1", 0],
+      "sampling": "v_prediction",
+      "zsnr": true
+    },
+    "_meta": {
+      "title": "V-Prediction Sampling"
+    }
+  },
+  "9": {
+    "class_type": "RescaleCFG",
+    "inputs": {
+      "model": ["8", 0],
+      "multiplier": 0.7
+    },
+    "_meta": {
+      "title": "Rescale CFG"
     }
   }
 }
