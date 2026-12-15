@@ -8,9 +8,9 @@
 - **Nguồn kiến trúc:** [SPEC.md](SPEC.md)
 
 ## Checklist theo thứ tự phụ thuộc (Issues `#1` → `#10`)
-- [ ] **Phase 1** [#1](https://github.com/TLV1335/MangaForce/issues/1) (`Neon`) — Nâng cấp `storyboard.schema.json` & tạo `character_registry.schema.json` (`feat/phase-1-schemas`)
+- [x] **Phase 1** [#1](https://github.com/TLV1335/MangaForce/issues/1) (`Neon`) — Nâng cấp `storyboard.schema.json` & tạo `character_registry.schema.json` (`feat/phase-1-schemas`)
 - [ ] **Phase 1** [#2](https://github.com/TLV1335/MangaForce/issues/2) (`Neon`, sau `#1`) — Nâng cấp skill `manga-storyboard` & `scripts/bootstrap_registry.py` (`feat/phase-1-bootstrap-registry`)
-- [ ] **Phase 2** [#3](https://github.com/TLV1335/MangaForce/issues/3) (`Hydrogen`, *chạy song song Phase 1*) — Dựng `scripts/generate_pose_bank.py` sinh 30 mẫu OpenPose COCO-18 & `pose_index.json` (`feat/phase-2-pose-bank`)
+- [x] **Phase 2** [#3](https://github.com/TLV1335/MangaForce/issues/3) (`Hydrogen`, *chạy song song Phase 1*) — Dựng `scripts/generate_pose_bank.py` sinh 30 mẫu OpenPose COCO-18 & `pose_index.json` (`feat/phase-2-pose-bank`)
 - [ ] **Phase 3** [#4](https://github.com/TLV1335/MangaForce/issues/4) (`Neon`, sau `#1`) — Thiết kế `workflows/manga_panel_api.json` & `workflows/oc_ref_api.json` (`feat/phase-3-comfy-workflows`)
 - [ ] **Phase 3** [#5](https://github.com/TLV1335/MangaForce/issues/5) (`Hydrogen`, sau `#4`) — Dựng Kaggle 1-Click Notebook `kaggle/comfy_tunnel.ipynb` (`feat/phase-3-kaggle-notebook`)
 - [ ] **Phase 3** [#6](https://github.com/TLV1335/MangaForce/issues/6) (`Neon`, sau `#2, #3, #4`) — Nâng cấp `scripts/comfy_client.py` & tạo `scripts/generate_char_ref.py` (`feat/phase-3-comfy-client`)
