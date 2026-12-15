@@ -1,0 +1,1364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>MangaForge — Web Reviewer</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-app: #0f1115;
+      --bg-surface: #171a21;
+      --bg-elevated: #1f242e;
+      --bg-input: #11141a;
+      --border: #2c3342;
+      --border-strong: #3e485c;
+      --text-primary: #eef1f6;
+      --text-secondary: #9aa5b8;
+      --text-muted: #6e7a90;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --accent-ink: #061824;
+      --tail: #f59e0b;
+      --danger: #ef4444;
+      --success: #22c55e;
+      --panel-active: #38bdf8;
+      --radius: 8px;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      scrollbar-color: #3e485c #11141a;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg-app);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    header.topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 18px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    .badge.dirty {
+      border-color: var(--tail);
+      color: var(--tail);
+    }
+
+    .badge.clean {
+      border-color: var(--success);
+      color: var(--success);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    button {
+      font: inherit;
+      color: var(--text-primary);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 6px 12px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: #282f3c;
+      border-color: var(--accent);
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    button.warn {
+      border-color: var(--tail);
+      color: #fcd34d;
+    }
+
+    button.danger {
+      border-color: #7f1d1d;
+      color: #fca5a5;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+
+    button.danger:hover:not(:disabled) {
+      border-color: var(--danger);
+      background: #3b1518;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 410px;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    main.stage-pane {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: #0a0c10;
+    }
+
+    .stage-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 16px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .page-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .stage-legend {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .legend-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
+    .stage-viewport {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .page-frame {
+      position: relative;
+      width: min(100%, 720px);
+      aspect-ratio: 1600 / 2260;
+      background: #ffffff;
+      border-radius: 4px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+      flex-shrink: 0;
+    }
+
+    .page-frame img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      border-radius: 4px;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .page-frame svg.overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    .panel-outline {
+      fill: transparent;
+      stroke: rgba(148, 163, 184, 0.35);
+      stroke-width: 3;
+      cursor: pointer;
+      transition: stroke 0.12s ease, fill 0.12s ease;
+    }
+
+    .panel-outline:hover {
+      stroke: rgba(56, 189, 248, 0.7);
+      fill: rgba(56, 189, 248, 0.05);
+    }
+
+    .panel-outline.active {
+      stroke: var(--panel-active);
+      stroke-width: 6;
+      fill: rgba(56, 189, 248, 0.06);
+    }
+
+    .panel-tag {
+      font-family: var(--font-mono);
+      font-size: 24px;
+      font-weight: 700;
+      fill: #0f172a;
+      paint-order: stroke;
+      stroke: rgba(255, 255, 255, 0.92);
+      stroke-width: 6px;
+      pointer-events: none;
+    }
+
+    .bubble-connector {
+      stroke: var(--tail);
+      stroke-width: 4;
+      stroke-dasharray: 10 7;
+      pointer-events: none;
+    }
+
+    .pin-handle {
+      cursor: grab;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    .pin-handle.dragging {
+      cursor: grabbing;
+    }
+
+    .pin-handle:focus-visible circle,
+    .pin-handle:focus-visible polygon {
+      stroke: #ffffff;
+      stroke-width: 6;
+    }
+
+    .pin-anchor-circle {
+      fill: var(--accent);
+      stroke: #082f49;
+      stroke-width: 4;
+    }
+
+    .pin-tail-shape {
+      fill: var(--tail);
+      stroke: #451a03;
+      stroke-width: 4;
+    }
+
+    .pin-label {
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 700;
+      fill: #04131c;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    aside.inspector {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 14px 16px;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border);
+      overflow-y: auto;
+      min-height: 0;
+    }
+
+    section.card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    section.card h2 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .panel-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .panel-chip {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+
+    .panel-chip[aria-pressed="true"] {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--accent);
+      color: #e0f2fe;
+      font-weight: 600;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    input[type="text"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      background: var(--bg-input);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 7px 9px;
+      font: inherit;
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 60px;
+    }
+
+    .seed-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+    }
+
+    .bubble-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .bubble-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .bubble-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .coords-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+
+    .coords-grid input {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 5px 6px;
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      max-width: 420px;
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      z-index: 50;
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .toast.error {
+      border-color: var(--danger);
+      background: #2b1316;
+      color: #fecaca;
+    }
+
+    .toast.success {
+      border-color: var(--success);
+    }
+
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @media (max-width: 960px) {
+      .app-shell {
+        height: auto;
+        min-height: 100dvh;
+        overflow: visible;
+      }
+
+      .workspace {
+        grid-template-columns: 1fr;
+        overflow: visible;
+      }
+
+      aside.inspector {
+        border-left: 0;
+        border-top: 1px solid var(--border);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>MangaForge Web Reviewer</h1>
+        <span id="chapter-badge" class="badge">Loading…</span>
+        <span id="order-badge" class="badge">RTL</span>
+        <span id="dirty-badge" class="badge clean">Saved</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="toggle-overlay-btn" type="button" aria-pressed="true">Overlay: On</button>
+        <button id="save-btn" type="button" class="primary">Save &amp; Re-compose</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <main class="stage-pane" aria-label="Manga page preview stage">
+        <div class="stage-toolbar">
+          <div class="page-nav" role="group" aria-label="Page navigation">
+            <button id="prev-page-btn" type="button">Prev</button>
+            <span id="page-indicator" class="badge">Page 1 / 1</span>
+            <button id="next-page-btn" type="button">Next</button>
+          </div>
+          <div class="stage-legend">
+            <span><span class="legend-dot" style="background: var(--accent);"></span>Bubble Anchor (x, y)</span>
+            <span><span class="legend-dot" style="background: var(--tail);"></span>Pointer Tail (tail_x, tail_y)</span>
+          </div>
+        </div>
+
+        <div class="stage-viewport">
+          <div class="page-frame">
+            <img id="page-image" alt="Composed manga page" width="1600" height="2260">
+            <svg
+              id="stage-overlay"
+              class="overlay"
+              viewBox="0 0 1600 2260"
+              aria-label="Interactive panel and speech bubble overlay"
+            ></svg>
+          </div>
+        </div>
+      </main>
+
+      <aside class="inspector" aria-label="Panel and speech bubble inspector">
+        <section class="card" aria-labelledby="panels-heading">
+          <h2 id="panels-heading">
+            <span>Panels</span>
+            <span id="active-panel-label" class="badge">—</span>
+          </h2>
+          <div id="panel-list" class="panel-list" role="group" aria-label="Select panel"></div>
+        </section>
+
+        <section class="card" aria-labelledby="panel-props-heading">
+          <h2 id="panel-props-heading">Panel Generation</h2>
+          <div class="field">
+            <label for="pose-select">Pose ID</label>
+            <select id="pose-select"></select>
+          </div>
+          <div class="field">
+            <label for="prompt-tags-input">Prompt Tags</label>
+            <textarea id="prompt-tags-input" rows="3"></textarea>
+          </div>
+          <div class="field">
+            <label for="seed-input">Seed (blank = auto random on re-roll)</label>
+            <div class="seed-row">
+              <input id="seed-input" type="number" step="1" placeholder="Auto random">
+              <button id="random-seed-btn" type="button" title="Generate random seed">Random</button>
+            </div>
+          </div>
+          <button id="reroll-btn" type="button" class="warn">Re-roll Panel</button>
+        </section>
+
+        <section class="card" aria-labelledby="bubbles-heading">
+          <h2 id="bubbles-heading">
+            <span>Speech Bubbles</span>
+            <button id="add-bubble-btn" type="button">+ Add Bubble</button>
+          </h2>
+          <div id="bubbles-container"></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="drag-announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      const PAGE_W = 1600;
+      const PAGE_H = 2260;
+      const MARGIN = 60;
+      const USABLE_W = PAGE_W - MARGIN * 2;
+      const USABLE_H = PAGE_H - MARGIN * 2;
+      const SVG_NS = "http://www.w3.org/2000/svg";
+
+      const state = {
+        storyboard: null,
+        poses: [],
+        pageIndex: 0,
+        panelIndex: 0,
+        showOverlay: true,
+        dirty: false,
+      };
+
+      const el = {
+        chapterBadge: document.getElementById("chapter-badge"),
+        orderBadge: document.getElementById("order-badge"),
+        dirtyBadge: document.getElementById("dirty-badge"),
+        toggleOverlayBtn: document.getElementById("toggle-overlay-btn"),
+        saveBtn: document.getElementById("save-btn"),
+        prevPageBtn: document.getElementById("prev-page-btn"),
+        nextPageBtn: document.getElementById("next-page-btn"),
+        pageIndicator: document.getElementById("page-indicator"),
+        pageImage: document.getElementById("page-image"),
+        overlay: document.getElementById("stage-overlay"),
+        panelList: document.getElementById("panel-list"),
+        activePanelLabel: document.getElementById("active-panel-label"),
+        poseSelect: document.getElementById("pose-select"),
+        promptTagsInput: document.getElementById("prompt-tags-input"),
+        seedInput: document.getElementById("seed-input"),
+        randomSeedBtn: document.getElementById("random-seed-btn"),
+        rerollBtn: document.getElementById("reroll-btn"),
+        addBubbleBtn: document.getElementById("add-bubble-btn"),
+        bubblesContainer: document.getElementById("bubbles-container"),
+        toast: document.getElementById("toast"),
+        dragAnnouncer: document.getElementById("drag-announcer"),
+      };
+
+      let toastTimer = null;
+      let announceTimer = null;
+
+      function showToast(message, kind = "info") {
+        el.toast.textContent = message;
+        el.toast.className = `toast visible ${kind}`;
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.remove("visible");
+        }, 3800);
+      }
+
+      function announceMove(message) {
+        el.dragAnnouncer.textContent = message;
+        if (announceTimer) clearTimeout(announceTimer);
+        announceTimer = setTimeout(() => {
+          el.dragAnnouncer.textContent = "";
+        }, 1000);
+      }
+
+      function setDirty(isDirty) {
+        state.dirty = isDirty;
+        el.dirtyBadge.textContent = isDirty ? "Unsaved changes" : "Saved";
+        el.dirtyBadge.className = `badge ${isDirty ? "dirty" : "clean"}`;
+      }
+
+      function clamp01(val) {
+        return Math.min(1, Math.max(0, Number.isFinite(val) ? val : 0.5));
+      }
+
+      function round3(val) {
+        return Math.round(clamp01(val) * 1000) / 1000;
+      }
+
+      function getCurrentPage() {
+        const pages = state.storyboard?.pages || [];
+        return pages[state.pageIndex] || null;
+      }
+
+      function getCurrentPanel() {
+        const page = getCurrentPage();
+        const panels = page?.panels || [];
+        return panels[state.panelIndex] || null;
+      }
+
+      function getPanelRect(panel) {
+        if (Array.isArray(panel.polygon) && panel.polygon.length >= 3) {
+          const pts = panel.polygon.map((pt) => [
+            MARGIN + Number(pt[0]) * USABLE_W,
+            MARGIN + Number(pt[1]) * USABLE_H,
+          ]);
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          const x0 = Math.min(...xs);
+          const y0 = Math.min(...ys);
+          const x1 = Math.max(...xs);
+          const y1 = Math.max(...ys);
+          return { x0, y0, pw: Math.max(1, x1 - x0), ph: Math.max(1, y1 - y0), pts };
+        }
+        const [xp, yp, wp, hp] = panel.box || [0, 0, 1, 1];
+        return {
+          x0: MARGIN + Number(xp) * USABLE_W,
+          y0: MARGIN + Number(yp) * USABLE_H,
+          pw: Math.max(1, Number(wp) * USABLE_W),
+          ph: Math.max(1, Number(hp) * USABLE_H),
+          pts: null,
+        };
+      }
+
+      function resolveBubbleCoords(bubble) {
+        const pos = String(bubble.pos || "top_right");
+        const defaultX = pos.includes("right") ? 0.78 : pos.includes("left") ? 0.22 : 0.5;
+        const defaultY = pos.includes("bottom") ? 0.78 : pos.includes("top") ? 0.22 : 0.5;
+        const x = typeof bubble.x === "number" ? clamp01(bubble.x) : defaultX;
+        const y = typeof bubble.y === "number" ? clamp01(bubble.y) : defaultY;
+        const defaultTailX = x;
+        const defaultTailY = y < 0.5 ? Math.min(0.95, y + 0.22) : Math.max(0.05, y - 0.22);
+        const tailX = typeof bubble.tail_x === "number" ? clamp01(bubble.tail_x) : defaultTailX;
+        const tailY = typeof bubble.tail_y === "number" ? clamp01(bubble.tail_y) : defaultTailY;
+        return { x, y, tailX, tailY };
+      }
+
+      function commitBubbleCoords(bubble, coords) {
+        bubble.pos = "custom";
+        bubble.x = round3(coords.x);
+        bubble.y = round3(coords.y);
+        bubble.tail_x = round3(coords.tailX);
+        bubble.tail_y = round3(coords.tailY);
+        setDirty(true);
+      }
+
+      function refreshPageImage() {
+        const page = getCurrentPage();
+        if (!page) return;
+        const num = String(page.page_number).padStart(2, "0");
+        el.pageImage.src = `/pages/page_${num}.png?t=${Date.now()}`;
+        el.pageImage.alt = `Manga page ${page.page_number}`;
+      }
+
+      function populatePoseSelect(currentPoseId) {
+        el.poseSelect.innerHTML = "";
+        const emptyOpt = document.createElement("option");
+        emptyOpt.value = "";
+        emptyOpt.textContent = "(none / free prompt)";
+        el.poseSelect.appendChild(emptyOpt);
+
+        const knownIds = new Set();
+        for (const pose of state.poses) {
+          knownIds.add(pose.pose_id);
+          const opt = document.createElement("option");
+          opt.value = pose.pose_id;
+          opt.textContent = `${pose.pose_id} (${pose.category}, ${pose.subjects}p)`;
+          el.poseSelect.appendChild(opt);
+        }
+
+        if (currentPoseId && !knownIds.has(currentPoseId)) {
+          const customOpt = document.createElement("option");
+          customOpt.value = currentPoseId;
+          customOpt.textContent = `${currentPoseId} (custom)`;
+          el.poseSelect.appendChild(customOpt);
+        }
+
+        el.poseSelect.value = currentPoseId || "";
+      }
+
+      function renderOverlay() {
+        el.overlay.innerHTML = "";
+        el.overlay.style.display = state.showOverlay ? "block" : "none";
+        if (!state.showOverlay) return;
+
+        const page = getCurrentPage();
+        if (!page) return;
+
+        const panels = page.panels || [];
+        panels.forEach((panel, idx) => {
+          const rect = getPanelRect(panel);
+          const isActive = idx === state.panelIndex;
+
+          const shape = document.createElementNS(
+            SVG_NS,
+            rect.pts ? "polygon" : "rect"
+          );
+          if (rect.pts) {
+            shape.setAttribute(
+              "points",
+              rect.pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ")
+            );
+          } else {
+            shape.setAttribute("x", rect.x0.toFixed(1));
+            shape.setAttribute("y", rect.y0.toFixed(1));
+            shape.setAttribute("width", rect.pw.toFixed(1));
+            shape.setAttribute("height", rect.ph.toFixed(1));
+          }
+          shape.setAttribute("class", `panel-outline${isActive ? " active" : ""}`);
+          shape.setAttribute("aria-label", `Select panel ${panel.panel_id}`);
+          shape.addEventListener("click", () => {
+            if (state.panelIndex !== idx) {
+              state.panelIndex = idx;
+              renderAll();
+            }
+          });
+          el.overlay.appendChild(shape);
+
+          const label = document.createElementNS(SVG_NS, "text");
+          label.setAttribute("x", (rect.x0 + 16).toFixed(1));
+          label.setAttribute("y", (rect.y0 + 34).toFixed(1));
+          label.setAttribute("class", "panel-tag");
+          label.textContent = panel.panel_id;
+          el.overlay.appendChild(label);
+        });
+
+        const activePanel = getCurrentPanel();
+        if (!activePanel) return;
+
+        const pRect = getPanelRect(activePanel);
+        const bubbles = activePanel.speech_bubbles || [];
+
+        bubbles.forEach((bubble, bIdx) => {
+          const coords = resolveBubbleCoords(bubble);
+          const ax = pRect.x0 + coords.x * pRect.pw;
+          const ay = pRect.y0 + coords.y * pRect.ph;
+          const tx = pRect.x0 + coords.tailX * pRect.pw;
+          const ty = pRect.y0 + coords.tailY * pRect.ph;
+
+          const line = document.createElementNS(SVG_NS, "line");
+          line.setAttribute("class", "bubble-connector");
+          line.setAttribute("x1", ax.toFixed(1));
+          line.setAttribute("y1", ay.toFixed(1));
+          line.setAttribute("x2", tx.toFixed(1));
+          line.setAttribute("y2", ty.toFixed(1));
+          el.overlay.appendChild(line);
+
+          const anchorGroup = createPinHandle({
+            kind: "anchor",
+            index: bIdx,
+            cx: ax,
+            cy: ay,
+            label: `Bubble ${bIdx + 1} anchor. Drag or use arrow keys to move.`,
+            onMove: (normX, normY) => {
+              const latest = resolveBubbleCoords(bubble);
+              commitBubbleCoords(bubble, {
+                x: normX,
+                y: normY,
+                tailX: latest.tailX,
+                tailY: latest.tailY,
+              });
+              updatePinVisuals(anchorGroup, tailGroup, line, bubble, pRect, bIdx);
+            },
+            panelRect: pRect,
+            bubble,
+          });
+
+          const tailGroup = createPinHandle({
+            kind: "tail",
+            index: bIdx,
+            cx: tx,
+            cy: ty,
+            label: `Bubble ${bIdx + 1} pointer tail. Drag or use arrow keys to move.`,
+            onMove: (normX, normY) => {
+              const latest = resolveBubbleCoords(bubble);
+              commitBubbleCoords(bubble, {
+                x: latest.x,
+                y: latest.y,
+                tailX: normX,
+                tailY: normY,
+              });
+              updatePinVisuals(anchorGroup, tailGroup, line, bubble, pRect, bIdx);
+            },
+            panelRect: pRect,
+            bubble,
+          });
+
+          el.overlay.appendChild(tailGroup);
+          el.overlay.appendChild(anchorGroup);
+        });
+      }
+
+      function updatePinVisuals(anchorGroup, tailGroup, line, bubble, panelRect, bIdx) {
+        const coords = resolveBubbleCoords(bubble);
+        const ax = panelRect.x0 + coords.x * panelRect.pw;
+        const ay = panelRect.y0 + coords.y * panelRect.ph;
+        const tx = panelRect.x0 + coords.tailX * panelRect.pw;
+        const ty = panelRect.y0 + coords.tailY * panelRect.ph;
+
+        line.setAttribute("x1", ax.toFixed(1));
+        line.setAttribute("y1", ay.toFixed(1));
+        line.setAttribute("x2", tx.toFixed(1));
+        line.setAttribute("y2", ty.toFixed(1));
+
+        anchorGroup.setAttribute("transform", `translate(${ax.toFixed(1)}, ${ay.toFixed(1)})`);
+        tailGroup.setAttribute("transform", `translate(${tx.toFixed(1)}, ${ty.toFixed(1)})`);
+
+        const card = el.bubblesContainer.querySelector(`[data-bubble-index="${bIdx}"]`);
+        if (card) {
+          card.querySelector('[data-coord="x"]').value = bubble.x.toFixed(3);
+          card.querySelector('[data-coord="y"]').value = bubble.y.toFixed(3);
+          card.querySelector('[data-coord="tail_x"]').value = bubble.tail_x.toFixed(3);
+          card.querySelector('[data-coord="tail_y"]').value = bubble.tail_y.toFixed(3);
+          const posBadge = card.querySelector("[data-pos-badge]");
+          if (posBadge) posBadge.textContent = bubble.pos;
+        }
+      }
+
+      function createPinHandle({ kind, index, cx, cy, label, onMove, panelRect, bubble }) {
+        const group = document.createElementNS(SVG_NS, "g");
+        group.setAttribute("class", "pin-handle");
+        group.setAttribute("role", "button");
+        group.setAttribute("tabindex", "0");
+        group.setAttribute("aria-label", label);
+        group.setAttribute("transform", `translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`);
+
+        if (kind === "anchor") {
+          const circle = document.createElementNS(SVG_NS, "circle");
+          circle.setAttribute("r", "22");
+          circle.setAttribute("class", "pin-anchor-circle");
+          group.appendChild(circle);
+        } else {
+          const diamond = document.createElementNS(SVG_NS, "polygon");
+          diamond.setAttribute("points", "0,-20 20,0 0,20 -20,0");
+          diamond.setAttribute("class", "pin-tail-shape");
+          group.appendChild(diamond);
+        }
+
+        const txt = document.createElementNS(SVG_NS, "text");
+        txt.setAttribute("class", "pin-label");
+        txt.textContent = kind === "anchor" ? `B${index + 1}` : `T${index + 1}`;
+        group.appendChild(txt);
+
+        group.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          group.classList.add("dragging");
+          group.setPointerCapture(event.pointerId);
+        });
+
+        group.addEventListener("pointermove", (event) => {
+          if (!group.hasPointerCapture(event.pointerId)) return;
+          const svgRect = el.overlay.getBoundingClientRect();
+          if (svgRect.width <= 0 || svgRect.height <= 0) return;
+          const pageX = ((event.clientX - svgRect.left) / svgRect.width) * PAGE_W;
+          const pageY = ((event.clientY - svgRect.top) / svgRect.height) * PAGE_H;
+          const normX = clamp01((pageX - panelRect.x0) / panelRect.pw);
+          const normY = clamp01((pageY - panelRect.y0) / panelRect.ph);
+          onMove(normX, normY);
+        });
+
+        group.addEventListener("lostpointercapture", () => {
+          group.classList.remove("dragging");
+        });
+
+        group.addEventListener("keydown", (event) => {
+          const step = event.shiftKey ? 0.05 : 0.015;
+          const coords = resolveBubbleCoords(bubble);
+          let nx = kind === "anchor" ? coords.x : coords.tailX;
+          let ny = kind === "anchor" ? coords.y : coords.tailY;
+          let moved = true;
+
+          if (event.key === "ArrowLeft") nx -= step;
+          else if (event.key === "ArrowRight") nx += step;
+          else if (event.key === "ArrowUp") ny -= step;
+          else if (event.key === "ArrowDown") ny += step;
+          else moved = false;
+
+          if (!moved) return;
+          event.preventDefault();
+          onMove(clamp01(nx), clamp01(ny));
+          announceMove(`Bubble ${index + 1} ${kind} moved`);
+        });
+
+        return group;
+      }
+
+      function renderInspector() {
+        const page = getCurrentPage();
+        const pages = state.storyboard?.pages || [];
+        el.pageIndicator.textContent = `Page ${state.pageIndex + 1} / ${Math.max(1, pages.length)}`;
+        el.prevPageBtn.disabled = state.pageIndex <= 0;
+        el.nextPageBtn.disabled = state.pageIndex >= pages.length - 1;
+
+        el.panelList.innerHTML = "";
+        const panels = page?.panels || [];
+        panels.forEach((panel, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "panel-chip";
+          btn.textContent = panel.panel_id;
+          btn.setAttribute("aria-pressed", String(idx === state.panelIndex));
+          btn.addEventListener("click", () => {
+            state.panelIndex = idx;
+            renderAll();
+          });
+          el.panelList.appendChild(btn);
+        });
+
+        const activePanel = getCurrentPanel();
+        if (!activePanel) {
+          el.activePanelLabel.textContent = "None";
+          el.bubblesContainer.innerHTML = "";
+          return;
+        }
+
+        el.activePanelLabel.textContent = activePanel.panel_id;
+        populatePoseSelect(activePanel.pose_id || "");
+        el.promptTagsInput.value = activePanel.prompt_tags || "";
+        el.seedInput.value = activePanel.seed !== undefined && activePanel.seed !== null ? String(activePanel.seed) : "";
+
+        renderBubblesEditor(activePanel);
+      }
+
+      function renderBubblesEditor(panel) {
+        el.bubblesContainer.innerHTML = "";
+        const bubbles = panel.speech_bubbles || [];
+        if (bubbles.length === 0) {
+          const empty = document.createElement("p");
+          empty.style.color = "var(--text-muted)";
+          empty.style.margin = "4px 0";
+          empty.textContent = "No speech bubbles in this panel.";
+          el.bubblesContainer.appendChild(empty);
+          return;
+        }
+
+        bubbles.forEach((bubble, idx) => {
+          const coords = resolveBubbleCoords(bubble);
+          const card = document.createElement("div");
+          card.className = "bubble-card";
+          card.dataset.bubbleIndex = String(idx);
+
+          const header = document.createElement("div");
+          header.className = "bubble-card-header";
+          const title = document.createElement("strong");
+          title.textContent = `Bubble #${idx + 1}`;
+          const right = document.createElement("div");
+          right.style.display = "flex";
+          right.style.gap = "6px";
+          right.style.alignItems = "center";
+
+          const posBadge = document.createElement("span");
+          posBadge.className = "badge";
+          posBadge.dataset.posBadge = "true";
+          posBadge.textContent = bubble.pos || "top_right";
+
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.className = "danger";
+          removeBtn.textContent = "Remove";
+          removeBtn.addEventListener("click", () => {
+            panel.speech_bubbles.splice(idx, 1);
+            setDirty(true);
+            renderAll();
+          });
+
+          right.appendChild(posBadge);
+          right.appendChild(removeBtn);
+          header.appendChild(title);
+          header.appendChild(right);
+          card.appendChild(header);
+
+          const row1 = document.createElement("div");
+          row1.className = "bubble-grid-2";
+
+          const speakerField = document.createElement("div");
+          speakerField.className = "field";
+          const spkLabel = document.createElement("label");
+          spkLabel.textContent = "Speaker";
+          const spkId = `b-${idx}-speaker`;
+          spkLabel.htmlFor = spkId;
+          const spkInput = document.createElement("input");
+          spkInput.id = spkId;
+          spkInput.type = "text";
+          spkInput.value = bubble.speaker || "";
+          spkInput.addEventListener("input", () => {
+            bubble.speaker = spkInput.value;
+            setDirty(true);
+          });
+          speakerField.appendChild(spkLabel);
+          speakerField.appendChild(spkInput);
+
+          const typeField = document.createElement("div");
+          typeField.className = "field";
+          const typeLabel = document.createElement("label");
+          typeLabel.textContent = "Type";
+          const typeId = `b-${idx}-type`;
+          typeLabel.htmlFor = typeId;
+          const typeSelect = document.createElement("select");
+          typeSelect.id = typeId;
+          for (const t of ["speech", "thought", "shout", "narration"]) {
+            const opt = document.createElement("option");
+            opt.value = t;
+            opt.textContent = t;
+            typeSelect.appendChild(opt);
+          }
+          typeSelect.value = bubble.type || "speech";
+          typeSelect.addEventListener("change", () => {
+            bubble.type = typeSelect.value;
+            setDirty(true);
+          });
+          typeField.appendChild(typeLabel);
+          typeField.appendChild(typeSelect);
+
+          row1.appendChild(speakerField);
+          row1.appendChild(typeField);
+          card.appendChild(row1);
+
+          const textField = document.createElement("div");
+          textField.className = "field";
+          const txtLabel = document.createElement("label");
+          txtLabel.textContent = "Dialogue Text";
+          const txtId = `b-${idx}-text`;
+          txtLabel.htmlFor = txtId;
+          const txtArea = document.createElement("textarea");
+          txtArea.id = txtId;
+          txtArea.rows = 2;
+          txtArea.value = bubble.text || "";
+          txtArea.addEventListener("input", () => {
+            bubble.text = txtArea.value;
+            setDirty(true);
+          });
+          textField.appendChild(txtLabel);
+          textField.appendChild(txtArea);
+          card.appendChild(textField);
+
+          const coordsGrid = document.createElement("div");
+          coordsGrid.className = "coords-grid";
+          const coordDefs = [
+            { key: "x", label: "x", val: coords.x },
+            { key: "y", label: "y", val: coords.y },
+            { key: "tail_x", label: "tail_x", val: coords.tailX },
+            { key: "tail_y", label: "tail_y", val: coords.tailY },
+          ];
+          for (const def of coordDefs) {
+            const cf = document.createElement("div");
+            cf.className = "field";
+            const cl = document.createElement("label");
+            const cid = `b-${idx}-${def.key}`;
+            cl.htmlFor = cid;
+            cl.textContent = def.key;
+            const ci = document.createElement("input");
+            ci.id = cid;
+            ci.type = "number";
+            ci.min = "0";
+            ci.max = "1";
+            ci.step = "0.01";
+            ci.dataset.coord = def.key;
+            ci.value = def.val.toFixed(3);
+            ci.addEventListener("change", () => {
+              const parsed = parseFloat(ci.value);
+              if (!Number.isFinite(parsed)) return;
+              const latest = resolveBubbleCoords(bubble);
+              const updated = {
+                x: def.key === "x" ? parsed : latest.x,
+                y: def.key === "y" ? parsed : latest.y,
+                tailX: def.key === "tail_x" ? parsed : latest.tailX,
+                tailY: def.key === "tail_y" ? parsed : latest.tailY,
+              };
+              commitBubbleCoords(bubble, updated);
+              posBadge.textContent = bubble.pos;
+              renderOverlay();
+            });
+            cf.appendChild(cl);
+            cf.appendChild(ci);
+            coordsGrid.appendChild(cf);
+          }
+          card.appendChild(coordsGrid);
+
+          el.bubblesContainer.appendChild(card);
+        });
+      }
+
+      function renderAll() {
+        if (!state.storyboard) return;
+        el.chapterBadge.textContent = state.storyboard.chapter_id || "storyboard";
+        el.orderBadge.textContent = String(state.storyboard.reading_order || "rtl").toUpperCase();
+        renderInspector();
+        renderOverlay();
+      }
+
+      async function saveStoryboard() {
+        if (!state.storyboard) return;
+        el.saveBtn.disabled = true;
+        el.saveBtn.setAttribute("aria-busy", "true");
+        try {
+          const resp = await fetch("/api/storyboard", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(state.storyboard),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            const msg = Array.isArray(data.errors) ? data.errors.join("; ") : (data.error || "Save failed");
+            showToast(msg, "error");
+            return;
+          }
+          setDirty(false);
+          refreshPageImage();
+          showToast(`Saved & re-composed ${(data.pages || []).length} page(s).`, "success");
+        } catch (err) {
+          showToast(`Save error: ${err.message}`, "error");
+        } finally {
+          el.saveBtn.disabled = false;
+          el.saveBtn.removeAttribute("aria-busy");
+        }
+      }
+
+      async function rerollActivePanel() {
+        const panel = getCurrentPanel();
+        if (!panel) return;
+        el.rerollBtn.disabled = true;
+        el.rerollBtn.setAttribute("aria-busy", "true");
+        try {
+          const payload = {
+            panel_id: panel.panel_id,
+            pose_id: el.poseSelect.value,
+            prompt_tags: el.promptTagsInput.value,
+          };
+          const rawSeed = el.seedInput.value.trim();
+          if (rawSeed !== "") {
+            const parsedSeed = Number.parseInt(rawSeed, 10);
+            if (!Number.isFinite(parsedSeed)) {
+              showToast("Seed must be a valid integer.", "error");
+              return;
+            }
+            payload.seed = parsedSeed;
+          }
+
+          const resp = await fetch("/api/reroll", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            showToast(data.error || "Re-roll failed", "error");
+            return;
+          }
+
+          panel.pose_id = payload.pose_id;
+          panel.prompt_tags = payload.prompt_tags;
+          panel.seed = data.seed;
+          el.seedInput.value = String(data.seed);
+          refreshPageImage();
+          showToast(`Re-rolled ${data.panel_id} (${data.mode}, seed=${data.seed}).`, "success");
+        } catch (err) {
+          showToast(`Re-roll error: ${err.message}`, "error");
+        } finally {
+          el.rerollBtn.disabled = false;
+          el.rerollBtn.removeAttribute("aria-busy");
+        }
+      }
+
+      function wireEvents() {
+        el.toggleOverlayBtn.addEventListener("click", () => {
+          state.showOverlay = !state.showOverlay;
+          el.toggleOverlayBtn.textContent = `Overlay: ${state.showOverlay ? "On" : "Off"}`;
+          el.toggleOverlayBtn.setAttribute("aria-pressed", String(state.showOverlay));
+          renderOverlay();
+        });
+
+        el.saveBtn.addEventListener("click", saveStoryboard);
+        el.rerollBtn.addEventListener("click", rerollActivePanel);
+
+        el.prevPageBtn.addEventListener("click", () => {
+          if (state.pageIndex > 0) {
+            state.pageIndex -= 1;
+            state.panelIndex = 0;
+            refreshPageImage();
+            renderAll();
+          }
+        });
+
+        el.nextPageBtn.addEventListener("click", () => {
+          const pages = state.storyboard?.pages || [];
+          if (state.pageIndex < pages.length - 1) {
+            state.pageIndex += 1;
+            state.panelIndex = 0;
+            refreshPageImage();
+            renderAll();
+          }
+        });
+
+        el.poseSelect.addEventListener("change", () => {
+          const panel = getCurrentPanel();
+          if (!panel) return;
+          panel.pose_id = el.poseSelect.value;
+          setDirty(true);
+        });
+
+        el.promptTagsInput.addEventListener("input", () => {
+          const panel = getCurrentPanel();
+          if (!panel) return;
+          panel.prompt_tags = el.promptTagsInput.value;
+          setDirty(true);
+        });
+
+        el.seedInput.addEventListener("change", () => {
+          const panel = getCurrentPanel();
+          if (!panel) return;
+          const raw = el.seedInput.value.trim();
+          if (raw === "") {
+            delete panel.seed;
+          } else {
+            const parsed = Number.parseInt(raw, 10);
+            if (Number.isFinite(parsed)) panel.seed = parsed;
+          }
+          setDirty(true);
+        });
+
+        el.randomSeedBtn.addEventListener("click", () => {
+          const panel = getCurrentPanel();
+          if (!panel) return;
+          const randSeed = Math.floor(Math.random() * 2147483646) + 1;
+          panel.seed = randSeed;
+          el.seedInput.value = String(randSeed);
+          setDirty(true);
+        });
+
+        el.addBubbleBtn.addEventListener("click", () => {
+          const panel = getCurrentPanel();
+          if (!panel) return;
+          if (!Array.isArray(panel.speech_bubbles)) panel.speech_bubbles = [];
+          panel.speech_bubbles.push({
+            speaker: "",
+            text: "New dialogue...",
+            pos: "custom",
+            type: "speech",
+            x: 0.5,
+            y: 0.25,
+            tail_x: 0.5,
+            tail_y: 0.55,
+          });
+          setDirty(true);
+          renderAll();
+        });
+      }
+
+      async function init() {
+        wireEvents();
+        try {
+          const [sbResp, posesResp] = await Promise.all([
+            fetch("/api/storyboard"),
+            fetch("/api/poses"),
+          ]);
+          if (!sbResp.ok) throw new Error("Failed to load /api/storyboard");
+          state.storyboard = await sbResp.json();
+          if (posesResp.ok) {
+            const poseData = await posesResp.json();
+            state.poses = Array.isArray(poseData.poses) ? poseData.poses : [];
+          }
+          refreshPageImage();
+          renderAll();
+        } catch (err) {
+          showToast(`Initialization failed: ${err.message}`, "error");
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
