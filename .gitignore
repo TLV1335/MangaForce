@@ -2,19 +2,48 @@
 .env
 .env.*
 !.env.example
+kaggle.json
+*.pem
+*.key
 
-# Python Virtualenv & Caches
+# Python Virtualenv, Caches & Coverage
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Model Weights & Checkpoints
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx
+*.bin
 
 # Project Outputs & Local Artifacts
 out/
 .mangaforge/
 sample_illustration.jpg
+*.log
+*.tmp
+*.bak
 
-# OS
+# Node / Harness Tooling
+node_modules/
+
+# OS & Editors
 .DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
