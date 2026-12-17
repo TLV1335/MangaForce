@@ -106,6 +106,10 @@ class StoryPanel:
     prompt: str = ""  # built by prompts.py; editable before generation
     negative_prompt: str = ""
     seed: int = -1
+    base_tags: str = ""  # danbooru scene tags for tag-model families
+    location_block: str = ""  # fixed location tags, injected per panel
+    composition: str = ""  # composition preset name, e.g. solo-low-angle
+    prompt_format: str = ""  # "" = by model family; else explicit override
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -123,6 +127,10 @@ class StoryPanel:
             "prompt": self.prompt,
             "negative_prompt": self.negative_prompt,
             "seed": self.seed,
+            "base_tags": self.base_tags,
+            "location_block": self.location_block,
+            "composition": self.composition,
+            "prompt_format": self.prompt_format,
         }
 
     @classmethod
@@ -144,6 +152,10 @@ class StoryPanel:
             prompt=str(data.get("prompt", "")),
             negative_prompt=str(data.get("negative_prompt", "")),
             seed=int(data.get("seed", -1)),
+            base_tags=str(data.get("base_tags", "")),
+            location_block=str(data.get("location_block", "")),
+            composition=str(data.get("composition", "")),
+            prompt_format=str(data.get("prompt_format", "")),
         )
 
 
@@ -216,6 +228,8 @@ class Storyboard:
     gate_hash: str = ""  # content hash at approval/validation time
     gate_note: str = ""
     llm_usage: dict[str, Any] = field(default_factory=dict)
+    style_profile: str = ""  # fixed style block injected into every prompt
+    location_blocks: dict[str, str] = field(default_factory=dict)
 
     def panel(self, panel_id: str) -> StoryPanel:
         for panel in self.panels:
@@ -230,6 +244,8 @@ class Storyboard:
             "chapter_id": self.chapter_id,
             "title": self.title,
             "reading_direction": self.reading_direction,
+            "style_profile": self.style_profile,
+            "location_blocks": dict(self.location_blocks),
             "characters": [char.to_dict() for char in self.characters],
             "scenes": [scene.to_dict() for scene in self.scenes],
             "panels": [panel.to_dict() for panel in self.panels],
@@ -297,6 +313,11 @@ class Storyboard:
             gate_hash=str(data.get("gate_hash", "")),
             gate_note=str(data.get("gate_note", "")),
             llm_usage=dict(data.get("llm_usage", {})),
+            style_profile=str(data.get("style_profile", "")),
+            location_blocks={
+                str(k): str(v)
+                for k, v in dict(data.get("location_blocks", {})).items()
+            },
         )
         _require(bool(board.chapter_id), "storyboard.chapter_id is empty")
         return board

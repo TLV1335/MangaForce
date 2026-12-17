@@ -13,6 +13,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from mangaforce_core.jobs import Budget, JobBatch, JobEngine, JobStore, build_batch
+from mangaforce_core.prompts import (
+    DEFAULT_MODEL,
+    PromptOptions,
+    build_prompt_detailed,
+    recipe_for_model,
+)
 from mangaforce_core.providers import GenerationRequest, ImageProvider
 from mangaforce_core.storyboard import GateError, GateStatus, Storyboard, StoryboardStore
 from mangaforce_core.validate import ValidationReport, validate_storyboard
@@ -77,29 +83,70 @@ def require_gate_a(board: Storyboard, bypass_gate: bool = False) -> str:
 
 def prepare_requests(
     board: Storyboard,
-    model: str = "",
-    width: int = 832,
-    height: int = 1216,
-    steps: int = 28,
-    cfg_scale: float = 5.0,
+    model: str = DEFAULT_MODEL,
+    width: int | None = None,
+    height: int | None = None,
+    steps: int | None = None,
+    cfg_scale: float | None = None,
     bypass_gate: bool = False,
+    prompt_options: PromptOptions | None = None,
 ) -> tuple[list[GenerationRequest], str]:
-    """Turn an approved storyboard into phase-2 generation requests."""
+    """Turn an approved storyboard into phase-2 generation requests.
+
+    Prompts are rebuilt with builder v2 so provenance carries the final
+    prompt, injected blocks and model recipe. A hand-edited panel prompt
+    that differs from the built one wins and is flagged in prompt_meta.
+    Size/steps/CFG default to the model-family recipe (Eps baseline
+    832x1216/28/CFG5); explicit arguments override the recipe.
+    """
     gate_note = require_gate_a(board, bypass_gate=bypass_gate)
-    requests = [
-        GenerationRequest(
-            panel_id=panel.id,
-            prompt=panel.prompt,
-            negative_prompt=panel.negative_prompt,
+    recipe = recipe_for_model(model)
+    opts = prompt_options or PromptOptions(model=model)
+    if opts.model != model:
+        from dataclasses import replace as _replace
+
+        opts = _replace(opts, model=model)
+    registry = {char.id: char for char in board.characters}
+    requests = []
+    for panel in board.panels:
+        panel_opts = PromptOptions(
             model=model,
-            seed=panel.seed,
-            width=width,
-            height=height,
-            steps=steps,
-            cfg_scale=cfg_scale,
+            format_override=opts.format_override,
+            base_tags=opts.base_tags,
+            style_profile=opts.style_profile or board.style_profile,
+            location_block=(
+                opts.location_block
+                or board.location_blocks.get(panel.location, "")
+            ),
+            composition=opts.composition,
+            negative_extra=opts.negative_extra,
+            pony_score_tags=opts.pony_score_tags,
         )
-        for panel in board.panels
-    ]
+        built = build_prompt_detailed(panel, registry, panel_opts)
+        meta = built.to_dict()
+        prompt, negative = built.prompt, built.negative_prompt
+        if panel.prompt.strip() and panel.prompt.strip() != built.prompt:
+            prompt = panel.prompt
+            negative = panel.negative_prompt or negative
+            meta["warnings"] = [*meta["warnings"], "edited_prompt_override"]
+            meta["prompt"] = prompt
+            meta["negative_prompt"] = negative
+        meta["gate_note"] = gate_note
+        requests.append(
+            GenerationRequest(
+                panel_id=panel.id,
+                prompt=prompt,
+                negative_prompt=negative,
+                model=model,
+                seed=panel.seed,
+                width=width if width is not None else recipe.width,
+                height=height if height is not None else recipe.height,
+                steps=steps if steps is not None else recipe.steps,
+                cfg_scale=cfg_scale if cfg_scale is not None else recipe.cfg_scale,
+                sampler=recipe.sampler,
+                prompt_meta=meta,
+            )
+        )
     return requests, gate_note
 
 

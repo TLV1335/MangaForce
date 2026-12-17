@@ -105,6 +105,7 @@ class JobItem:
                 "sampler": req.sampler,
                 "loras": [{"name": lora.name, "weight": lora.weight} for lora in req.loras],
                 "variant_index": req.variant_index,
+                "prompt_meta": dict(req.prompt_meta),
             },
         }
 
@@ -127,6 +128,7 @@ class JobItem:
                 for item in raw.get("loras", [])
             ),
             variant_index=int(raw.get("variant_index", 0)),
+            prompt_meta=dict(raw.get("prompt_meta", {})),
         )
         return cls(
             item_id=str(data["item_id"]),
@@ -376,6 +378,10 @@ class JobEngine:
                 os.replace(tmp_path, out_path)
                 item.output_path = str(out_path)
                 item.provenance = result.provenance.to_dict()
+                if item.request.prompt_meta:
+                    item.provenance["prompt_build"] = dict(
+                        item.request.prompt_meta
+                    )
                 item.state = JobState.SUCCEEDED
             elif state is JobState.CANCELLED:
                 item.state = JobState.CANCELLED

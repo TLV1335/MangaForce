@@ -85,7 +85,11 @@ class PromptTest(unittest.TestCase):
         panel = next(p for p in board.panels if "linh_chi" in p.characters)
         prompt, negative = build_prompt(panel, {c.id: c for c in CHARACTERS})
         self.assertIn("silver-white bob cut hair", prompt)
-        self.assertIn("single scene, no border, no frame", prompt)
+        # Builder v2: default Eps is a tag model, so framing guards live
+        # in the negative prompt instead of positive "no X" prose.
+        self.assertIn("monochrome, greyscale, manga, ink (medium)", prompt)
+        self.assertIn("border", negative)
+        self.assertIn("frame", negative)
         self.assertEqual(forbidden_words_in(prompt), [])
         self.assertIn("speech bubble", negative)
 

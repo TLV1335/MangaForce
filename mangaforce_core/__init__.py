@@ -25,7 +25,20 @@ from mangaforce_core.models import (
     Project,
     ValidationError,
 )
-from mangaforce_core.prompts import build_prompt, forbidden_words_in
+from mangaforce_core.prompts import (
+    DEFAULT_MODEL,
+    ModelFamily,
+    ModelRecipe,
+    PromptBuild,
+    PromptFormat,
+    PromptOptions,
+    build_prompt,
+    build_prompt_detailed,
+    demo_swordsman,
+    detect_model_family,
+    forbidden_words_in,
+    recipe_for_model,
+)
 from mangaforce_core.providers import (
     GenerationRequest,
     GenerationResult,
@@ -91,6 +104,7 @@ __all__ = [
     "approve",
     "build_batch",
     "build_prompt",
+    "build_prompt_detailed",
     "build_storyboard_heuristic",
     "build_storyboard_llm",
     "forbidden_words_in",
@@ -102,4 +116,13 @@ __all__ = [
     "require_gate_a",
     "slots_for",
     "validate_storyboard",
+    "DEFAULT_MODEL",
+    "ModelFamily",
+    "ModelRecipe",
+    "PromptBuild",
+    "PromptFormat",
+    "PromptOptions",
+    "demo_swordsman",
+    "detect_model_family",
+    "recipe_for_model",
 ]

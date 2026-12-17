@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class ProviderError(RuntimeError):
@@ -64,6 +64,7 @@ class GenerationRequest:
     sampler: str = ""
     loras: tuple[LoraSpec, ...] = ()
     variant_index: int = 0
+    prompt_meta: dict[str, Any] = field(default_factory=dict)
 
     def validate(self) -> None:
         if not self.panel_id:

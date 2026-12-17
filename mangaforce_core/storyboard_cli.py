@@ -23,6 +23,12 @@ from mangaforce_core.fake_provider import FakeProvider
 from mangaforce_core.gate import approve, mark_validated, reject, run_fake_batch
 from mangaforce_core.heuristic import build_storyboard_heuristic, parse_character_table
 from mangaforce_core.llm import OpenAICompatibleLLM, build_storyboard_llm
+from mangaforce_core.prompts import (
+    DEFAULT_MODEL,
+    PromptOptions,
+    build_prompt_detailed,
+    demo_swordsman,
+)
 from mangaforce_core.storyboard import GateError, Storyboard, StoryboardStore
 from mangaforce_core.validate import validate_storyboard
 
@@ -105,6 +111,21 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--board", type=Path, required=True)
         command.add_argument("--note", default="")
 
+    prompt_demo = sub.add_parser(
+        "prompt-demo", help="print builder-v2 prompt for the swordsman scene"
+    )
+    prompt_demo.add_argument("--model", default=DEFAULT_MODEL)
+    prompt_demo.add_argument("--prompt-format", default="")
+    prompt_demo.add_argument("--pony-score-tags", action="store_true")
+
+    prompts = sub.add_parser(
+        "prompts", help="dry-run: print final prompt per panel, no generation"
+    )
+    prompts.add_argument("--board", type=Path, required=True)
+    prompts.add_argument("--model", default=DEFAULT_MODEL)
+    prompts.add_argument("--prompt-format", default="")
+    prompts.add_argument("--pony-score-tags", action="store_true")
+
     prepare = sub.add_parser("prepare", help="approved storyboard -> fake batch")
     prepare.add_argument("--board", type=Path, required=True)
     prepare.add_argument("--out", type=Path, default=Path("out/phase3_batch"))
@@ -124,6 +145,48 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     try:
+        if args.command == "prompt-demo":
+            panel, registry = demo_swordsman()
+            built = build_prompt_detailed(
+                panel,
+                registry,
+                PromptOptions(
+                    model=args.model,
+                    format_override=args.prompt_format,
+                    pony_score_tags=args.pony_score_tags,
+                ),
+            )
+            print(f"model: {built.model} family={built.model_family.value} "
+                  f"format={built.prompt_format.value}")
+            print(f"recipe: {built.recipe.to_dict()}")
+            for name, text in built.blocks:
+                print(f"[{name}] {text}")
+            print(f"prompt: {built.prompt}")
+            print(f"negative: {built.negative_prompt}")
+            print(f"warnings: {list(built.warnings)}")
+            return 0
+        if args.command == "prompts":
+            board = StoryboardStore(args.board).load()
+            registry = {char.id: char for char in board.characters}
+            for panel in board.panels:
+                built = build_prompt_detailed(
+                    panel,
+                    registry,
+                    PromptOptions(
+                        model=args.model,
+                        format_override=args.prompt_format,
+                        style_profile=board.style_profile,
+                        location_block=board.location_blocks.get(
+                            panel.location, ""
+                        ),
+                        pony_score_tags=args.pony_score_tags,
+                    ),
+                )
+                print(f"{panel.id} format={built.prompt_format.value} "
+                      f"warnings={list(built.warnings)}")
+                print(f"  prompt: {built.prompt}")
+                print(f"  negative: {built.negative_prompt}")
+            return 0
         if args.command == "create":
             board = _create(args)
             print(_summary(board))

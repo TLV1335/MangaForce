@@ -10,7 +10,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from mangaforce_core.heuristic import MAX_DIALOGUE_WORDS
-from mangaforce_core.prompts import forbidden_words_in
+from mangaforce_core.prompts import (
+    composition_conflicts,
+    forbidden_words_in,
+    prose_segments,
+)
 from mangaforce_core.storyboard import Storyboard
 from mangaforce_core.templates import panel_count
 
@@ -91,6 +95,37 @@ def validate_storyboard(
             add("error", "missing_must_show", panel.id, "panel has no must_show items")
         if not panel.prompt.strip():
             add("error", "missing_prompt", panel.id, "panel prompt is empty")
+        for word in forbidden_words_in(panel.base_tags):
+            add(
+                "error", "forbidden_base_tag", panel.id,
+                f"base_tags contains {word!r}; framing is assembly's job",
+            )
+        if panel.base_tags and prose_segments(panel.base_tags):
+            add(
+                "warning", "base_tags_prose", panel.id,
+                "base_tags contains prose segments; tag models need "
+                "short danbooru tags, prose is dropped at build time",
+            )
+        for conflict in composition_conflicts(panel.shot, panel.composition):
+            add("warning", "composition_conflict", panel.id, conflict)
+        registry_by_id = {char.id: char for char in board.characters}
+        for char_id in panel.characters:
+            char = registry_by_id.get(char_id)
+            if char is not None and not (char.appearance or char.outfit):
+                add(
+                    "warning", "empty_character_block", panel.id,
+                    f"character {char_id!r} has no appearance/outfit block",
+                )
+        if panel.location and not (
+            panel.location_block or board.location_blocks.get(panel.location)
+        ):
+            # panel.location itself may already be English tags; only warn
+            # when it looks like prose that cannot inject as a block.
+            if prose_segments(panel.location):
+                add(
+                    "warning", "missing_location_block", panel.id,
+                    "location is prose with no location_block tags",
+                )
         for word in forbidden_words_in(panel.prompt):
             add(
                 "error", "forbidden_prompt_word", panel.id,
