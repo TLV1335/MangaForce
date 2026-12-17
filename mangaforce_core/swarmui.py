@@ -248,7 +248,10 @@ class SwarmUIProvider:
             sampler=request.sampler,
             loras=request.loras,
             duration_seconds=time.monotonic() - started,
-            extra={"base_url": self.base_url, "image_ref": image_ref[:200]},
+            extra={
+                "base_url": self.base_url,
+                "image_ref": "data-url" if image_ref.startswith("data:") else image_ref[:200],
+            },
         )
         return GenerationResult(image_bytes=image_bytes, provenance=provenance)
 
