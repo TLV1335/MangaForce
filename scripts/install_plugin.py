@@ -57,6 +57,33 @@ class PluginInfo:
     skills: tuple[str, ...]
 
 
+def sync_skills(plugin_root: Path = PLUGIN_ROOT, *, check_only: bool = False) -> list[str]:
+    """Ensure .agents/skills/<name>/SKILL.md matches skills/<name>/SKILL.md.
+
+    Returns the list of skill names that were out of sync (and updated when
+    ``check_only=False``).
+    """
+    skills_dir = plugin_root / "skills"
+    agents_skills_dir = plugin_root / ".agents" / "skills"
+    if not skills_dir.is_dir() or not agents_skills_dir.is_dir():
+        return []
+
+    changed: list[str] = []
+    for entry in sorted(skills_dir.iterdir()):
+        src_md = entry / "SKILL.md"
+        if not entry.is_dir() or not src_md.is_file():
+            continue
+        dst_md = agents_skills_dir / entry.name / "SKILL.md"
+        src_text = src_md.read_text(encoding="utf-8")
+        dst_text = dst_md.read_text(encoding="utf-8") if dst_md.is_file() else None
+        if dst_text != src_text:
+            changed.append(entry.name)
+            if not check_only:
+                dst_md.parent.mkdir(parents=True, exist_ok=True)
+                dst_md.write_text(src_text, encoding="utf-8")
+    return changed
+
+
 def validate_plugin_source(plugin_root: Path = PLUGIN_ROOT) -> PluginInfo:
     """Validate plugin.json top-level keys/required fields and required skill files."""
     manifest_path = plugin_root / "plugin.json"
@@ -84,6 +111,17 @@ def validate_plugin_source(plugin_root: Path = PLUGIN_ROOT) -> PluginInfo:
         skill_md = skills_dir / skill_name / "SKILL.md"
         if not skill_md.is_file():
             raise FileNotFoundError(f"Missing required skill file: {skill_md}")
+
+    drifted_skills = [
+        name
+        for name in sync_skills(plugin_root, check_only=True)
+        if name in REQUIRED_SKILLS
+        or (plugin_root / ".agents" / "skills" / name / "SKILL.md").is_file()
+    ]
+    if drifted_skills:
+        raise ValueError(
+            f"Out-of-sync SKILL.md between skills/ and .agents/skills/: {drifted_skills}"
+        )
 
     discovered = tuple(
         sorted(
@@ -150,6 +188,7 @@ def install_plugin(
             resolved_target,
             ignore=shutil.ignore_patterns(*COPY_IGNORE_PATTERNS),
         )
+        sync_skills(resolved_target, check_only=False)
 
     return info
 

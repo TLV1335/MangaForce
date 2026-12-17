@@ -24,6 +24,9 @@ REQUIRED_PLUGIN_FILES = (
     "skills/comfyui-kaggle-ops/SKILL.md",
     "pose_bank/pose_index.json",
     "workflows/manga_panel_api.json",
+    "workflows/manga_refine_api.json",
+    "workflows/oc_ref_api.json",
+    "scripts/pipeline_core.py",
 )
 
 
@@ -279,7 +282,8 @@ def test_external_novel_workspace_isolation(tmp_path: Path) -> None:
     )
     assert comfy_proc.returncode == 0, comfy_proc.stderr
     assert "[p01_01]" in comfy_proc.stdout
-    assert "dialogue_two_facing(FOUND)" in comfy_proc.stdout
+    assert "dialogue_two_facing(bypassed)" in comfy_proc.stdout
+    assert "FOUND" not in comfy_proc.stdout
     assert "silver braid" in comfy_proc.stdout
     assert "hyuga_hinata" in comfy_proc.stdout
 
@@ -364,3 +368,54 @@ def test_reviewer_server_uses_plugin_assets_and_external_workspace(
         server.shutdown()
         server.server_close()
         thread.join(timeout=5.0)
+
+
+def test_t12_installed_plugin_refine_workflow_and_skill_sync(tmp_path: Path) -> None:
+    installed_plugin = tmp_path / "global_plugins" / "mangaforge"
+    install_plugin.install_plugin(target_dir=installed_plugin, mode="copy", force=True)
+
+    for skill_name in install_plugin.REQUIRED_SKILLS:
+        skill_text = (installed_plugin / "skills" / skill_name / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        agent_skill = installed_plugin / ".agents" / "skills" / skill_name / "SKILL.md"
+        assert agent_skill.is_file()
+        assert agent_skill.read_text(encoding="utf-8") == skill_text
+
+    # Mutate .agents/skills copy in temp copy and verify sync_skills detects and repairs it
+    drifted_md = installed_plugin / ".agents" / "skills" / "manga-storyboard" / "SKILL.md"
+    drifted_md.write_text("# drifted\n", encoding="utf-8")
+    assert install_plugin.sync_skills(installed_plugin, check_only=True) == ["manga-storyboard"]
+    with pytest.raises(ValueError, match="Out-of-sync SKILL.md"):
+        install_plugin.validate_plugin_source(installed_plugin)
+    assert install_plugin.sync_skills(installed_plugin, check_only=False) == ["manga-storyboard"]
+    assert install_plugin.sync_skills(installed_plugin, check_only=True) == []
+
+    # External workspace running --refine --dry-run resolves workflows/manga_refine_api.json
+    ext_ws = tmp_path / "ext_novel"
+    ch_dir = ext_ws / ".mangaforge" / "out" / "ch01"
+    ch_dir.mkdir(parents=True)
+    sb = _make_sample_storyboard()
+    sb["pages"][0]["panels"][0]["prompt_tags"] = (
+        "1girl, standing in moonlit courtyard, holding lantern, dramatic shadow"
+    )
+    sb_path = ch_dir / "storyboard.json"
+    sb_path.write_text(json.dumps(sb, indent=2), encoding="utf-8")
+
+    refine_proc = subprocess.run(
+        [
+            sys.executable,
+            str(installed_plugin / "scripts" / "comfy_client.py"),
+            ".mangaforge/out/ch01/storyboard.json",
+            "--refine",
+            "--dry-run",
+        ],
+        cwd=ext_ws,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert refine_proc.returncode == 0, refine_proc.stderr
+    assert "[p01_01] [refine]" in refine_proc.stdout
+    assert "pose=dialogue_two_facing(bypassed)" in refine_proc.stdout

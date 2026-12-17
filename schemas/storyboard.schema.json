@@ -25,6 +25,16 @@
               "custom"
             ]
           },
+          "beat_id": { "type": "string" },
+          "source_ref": { "type": "string" },
+          "scene_id": { "type": "string" },
+          "adaptation_choices": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "nemu_approval": { "type": ["boolean", "null"] },
+          "draft_approval": { "type": ["boolean", "null"] },
+          "page_approval": { "type": ["boolean", "null"] },
           "panels": {
             "type": "array",
             "items": {
@@ -33,6 +43,9 @@
               "properties": {
                 "panel_id": { "type": "string" },
                 "content_rating": { "type": "string", "enum": ["sfw", "nsfw"] },
+                "beat_id": { "type": "string" },
+                "source_ref": { "type": "string" },
+                "scene_id": { "type": "string" },
                 "box": {
                   "type": "array",
                   "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
@@ -54,6 +67,113 @@
                 "camera": { "type": "string" },
                 "pose_id": { "type": "string" },
                 "characters": { "type": "array", "items": { "type": "string" } },
+                "action": {
+                  "type": "object",
+                  "properties": {
+                    "actor": { "type": "string" },
+                    "verb": { "type": "string" },
+                    "object": { "type": "string" }
+                  }
+                },
+                "state": {
+                  "type": "object",
+                  "description": "Panel-specific outfit, pose, and position state for action.actor or the sole character; character identity stays in the registry.",
+                  "minProperties": 1,
+                  "additionalProperties": false,
+                  "properties": {
+                    "outfit": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                    "pose": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                    "position": { "type": "string", "minLength": 1, "pattern": "\\S" }
+                  }
+                },
+                "acting": {
+                  "type": "object",
+                  "description": "Transient acting cues for action.actor or the sole character.",
+                  "minProperties": 1,
+                  "additionalProperties": false,
+                  "properties": {
+                    "gaze_target": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                    "eyes": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                    "eyebrows": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                    "mouth": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                    "head": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                    "shoulders": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                    "expression": { "type": "string", "minLength": 1, "pattern": "\\S" }
+                  }
+                },
+                "composition": {
+                  "type": "object",
+                  "properties": {
+                    "shot": { "type": "string" },
+                    "hand_side": { "type": "string" },
+                    "sfx_zone": { "type": "string" }
+                  }
+                },
+                "environment": {
+                  "type": "object",
+                  "properties": {
+                    "place": { "type": "string" },
+                    "fixed_landmarks": { "type": "array", "items": { "type": "string" } },
+                    "light": { "type": "string" }
+                  }
+                },
+                "must_show": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "face_expected": { "type": "boolean" },
+                "continuity_from": { "type": ["string", "null"] },
+                "crop_anchor": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    {
+                      "type": "object",
+                      "required": ["x", "y"],
+                      "properties": {
+                        "x": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                        "y": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+                      }
+                    }
+                  ],
+                  "description": "Focal anchor [x, y] or {x, y} normalized 0.0-1.0 preserved during cover crop"
+                },
+                "anchor_boxes": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "array",
+                        "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      {
+                        "type": "object",
+                        "required": ["box"],
+                        "properties": {
+                          "label": { "type": "string" },
+                          "purpose": {
+                            "type": "string",
+                            "enum": ["content", "dialogue", "whitespace"],
+                            "default": "content"
+                          },
+                          "box": {
+                            "type": "array",
+                            "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                            "minItems": 4,
+                            "maxItems": 4
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "description": "Normalized anchor bounding boxes ([x, y, w, h] or {label, box}) preserved during crop"
+                },
                 "prompt_tags": { "type": "string" },
                 "negative_tags": { "type": "string" },
                 "seed": { "type": "integer" },

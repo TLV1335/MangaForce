@@ -12,15 +12,24 @@ import math
 import textwrap
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+if TYPE_CHECKING:
+    from scripts import pipeline_core
+else:
+    try:
+        from scripts import pipeline_core
+    except ImportError:
+        import pipeline_core
+
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 ROOT = PLUGIN_ROOT
-PAGE_W, PAGE_H = 1600, 2260
-MARGIN = 60
-BORDER_W = 6
+PAGE_W, PAGE_H = pipeline_core.PAGE_W, pipeline_core.PAGE_H
+MARGIN = pipeline_core.MARGIN
+BORDER_W = pipeline_core.BORDER_W
+SFX_STROKE_W = 4
 
 FontType = ImageFont.FreeTypeFont | ImageFont.ImageFont
 
@@ -49,9 +58,11 @@ def load_font(size: int) -> FontType:
     return ImageFont.load_default()
 
 
-def normalize_bw_panel(img: Image.Image) -> Image.Image:
-    """Normalize a panel image to monochrome B&W ink RGB with autocontrast."""
+def normalize_bw_panel(img: Image.Image, preserve_tone: bool = False) -> Image.Image:
+    """Normalize a panel image to monochrome B&W ink RGB, optionally preserving screentone."""
     gray = ImageOps.grayscale(img)
+    if preserve_tone:
+        return gray.convert("RGB")
     contrasted = ImageOps.autocontrast(gray, cutoff=0.5)
     return contrasted.convert("RGB")
 
@@ -303,37 +314,8 @@ def _draw_narration_shape(
         draw.rectangle([bx0 + 5, by0 + 5, bx1 - 5, by1 - 5], outline=(40, 40, 40), width=1)
 
 
-def _point_on_segment(
-    px: float, py: float, x1: int, y1: int, x2: int, y2: int, eps: float = 1e-9
-) -> bool:
-    if not (
-        min(x1, x2) - eps <= px <= max(x1, x2) + eps
-        and min(y1, y2) - eps <= py <= max(y1, y2) + eps
-    ):
-        return False
-    edge_len = math.hypot(x2 - x1, y2 - y1)
-    if edge_len <= eps:
-        return math.hypot(px - x1, py - y1) <= eps
-    cross = (px - x1) * (y2 - y1) - (py - y1) * (x2 - x1)
-    return abs(cross) <= eps * edge_len
-
-
-def point_in_polygon(x: float, y: float, poly: list[tuple[int, int]]) -> bool:
-    """Return True if point (x, y) is inside or on the boundary of poly (ray-casting)."""
-    n = len(poly)
-    if n < 3:
-        return False
-    inside = False
-    for i in range(n):
-        x1, y1 = poly[i]
-        x2, y2 = poly[(i + 1) % n]
-        if _point_on_segment(x, y, x1, y1, x2, y2):
-            return True
-        if (y1 > y) != (y2 > y):
-            x_intersect = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
-            if x < x_intersect:
-                inside = not inside
-    return inside
+point_in_polygon = pipeline_core.point_in_polygon
+_rect_inside_polygon = pipeline_core.rect_inside_polygon
 
 
 def _scanline_spans(y: float, poly: list[tuple[int, int]]) -> list[tuple[float, float]]:
@@ -346,27 +328,6 @@ def _scanline_spans(y: float, poly: list[tuple[int, int]]) -> list[tuple[float, 
             xs_hit.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
     xs_hit.sort()
     return [(xs_hit[k], xs_hit[k + 1]) for k in range(0, len(xs_hit) - 1, 2)]
-
-
-def _rect_inside_polygon(
-    rx0: int, ry0: int, rx1: int, ry1: int, poly: list[tuple[int, int]]
-) -> bool:
-    if rx1 <= rx0 or ry1 <= ry0:
-        return False
-    mx = (rx0 + rx1) / 2.0
-    my = (ry0 + ry1) / 2.0
-    pts = (
-        (float(rx0), float(ry0)),
-        (float(rx1), float(ry0)),
-        (float(rx1), float(ry1)),
-        (float(rx0), float(ry1)),
-        (mx, float(ry0)),
-        (mx, float(ry1)),
-        (float(rx0), my),
-        (float(rx1), my),
-        (mx, my),
-    )
-    return all(point_in_polygon(px, py, poly) for px, py in pts)
 
 
 def polygon_safe_box(poly: list[tuple[int, int]], inset: int = 10) -> tuple[int, int, int, int]:
@@ -514,8 +475,6 @@ def draw_speech_bubble(
         )
 
     pos = str(bubble.get("pos", "top_right"))
-    is_custom = pos == "custom" or (bubble.get("x") is not None and bubble.get("y") is not None)
-
     if bubble.get("x") is not None and bubble.get("y") is not None:
         anchor_x = px0 + float(bubble["x"]) * pw
         anchor_y = py0 + float(bubble["y"]) * ph
@@ -526,7 +485,7 @@ def draw_speech_bubble(
         init_by0 = max(py0 + 8, py1 - bh - 16) if "bottom" in pos else py0 + 16
 
     chosen_box = _clamp_box(init_bx0, init_by0)
-    if not is_custom and avoid_rects:
+    if avoid_rects:
         if any(rects_overlap(chosen_box, rect) for rect in avoid_rects):
             candidates: list[tuple[int, int, int, int]] = [chosen_box]
             for rect in avoid_rects:
@@ -543,18 +502,13 @@ def draw_speech_bubble(
                     candidates.append(_clamp_box(cx0, rect[1] - bh - 8))
                     candidates.append(_clamp_box(cx0, rect[3] + 8))
 
-            best_box = chosen_box
-            best_overlap = sum(_overlap_area(chosen_box, r) for r in avoid_rects)
-            for cand in candidates:
-                if not any(rects_overlap(cand, r) for r in avoid_rects):
-                    best_box = cand
-                    best_overlap = 0
-                    break
-                ov = sum(_overlap_area(cand, r) for r in avoid_rects)
-                if ov < best_overlap:
-                    best_overlap = ov
-                    best_box = cand
-            chosen_box = best_box
+            chosen_box = min(
+                candidates,
+                key=lambda cand: (
+                    sum(_overlap_area(cand, r) for r in avoid_rects),
+                    (cand[0] - init_bx0) ** 2 + (cand[1] - init_by0) ** 2,
+                ),
+            )
 
     bx0, by0, bx1, by1 = chosen_box
 
@@ -564,6 +518,19 @@ def draw_speech_bubble(
         ty = min(max(py0 + 4, int(round(py0 + float(bubble["tail_y"]) * ph))), py1 - 4)
         if not (bx0 <= tx <= bx1 and by0 <= ty <= by1):
             tail_pt = (tx, ty)
+
+    # Keep a pointer from drawing over text or an earlier bubble. Its bounding
+    # box is conservative, but preserves readability in crowded panels.
+    if tail_pt and avoid_rects:
+        cx, cy = (bx0 + bx1) // 2, (by0 + by1) // 2
+        tail_bounds = (
+            min(cx, tail_pt[0]) - 10,
+            min(cy, tail_pt[1]) - 10,
+            max(cx, tail_pt[0]) + 10,
+            max(cy, tail_pt[1]) + 10,
+        )
+        if any(rects_overlap(tail_bounds, rect) for rect in avoid_rects):
+            tail_pt = None
 
     if bubble_type == "thought":
         _draw_thought_shape(draw, bx0, by0, bx1, by1, px0, py0, px1, py1, tail_pt)
@@ -596,18 +563,28 @@ def _load_panel_image(
     ph: int,
     mock: bool,
     raw_panels: bool,
-    cover: bool,
+    preserve_tone: bool = False,
 ) -> Image.Image:
+    if mock:
+        return draw_mock_panel(panel, pw, ph)
     panel_file = panels_dir / f"{panel['panel_id']}.png"
-    if panel_file.exists() and not mock:
-        with Image.open(panel_file) as raw_img:
-            p_img: Image.Image = raw_img.convert("RGB")
-        if not raw_panels:
-            p_img = normalize_bw_panel(p_img)
-        if cover:
-            return ImageOps.fit(p_img, (pw, ph), method=Image.Resampling.LANCZOS)
-        return p_img.resize((pw, ph), Image.Resampling.LANCZOS)
-    return draw_mock_panel(panel, pw, ph)
+    if not panel_file.exists():
+        raise FileNotFoundError(
+            f"Missing panel PNG for '{panel['panel_id']}' (mock=False): {panel_file}"
+        )
+    with Image.open(panel_file) as raw_img:
+        p_img: Image.Image = raw_img.convert("RGB")
+    if not raw_panels:
+        p_img = normalize_bw_panel(p_img, preserve_tone=preserve_tone)
+    return pipeline_core.fit_image_proportional(
+        p_img,
+        pw,
+        ph,
+        crop_anchor=panel.get("crop_anchor"),
+        anchor_boxes=panel.get("anchor_boxes"),
+        panel_id=panel["panel_id"],
+        polygon=pipeline_core.compute_panel_polygon(panel),
+    )
 
 
 def compose_page(
@@ -616,33 +593,28 @@ def compose_page(
     out_path: Path,
     mock: bool = False,
     raw_panels: bool = False,
+    preserve_tone: bool = False,
+    show_sfx: bool = True,
 ) -> None:
     """Compose a B5 manga page from storyboard page data and panel images."""
     canvas = Image.new("RGB", (PAGE_W, PAGE_H), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
-    usable_w = PAGE_W - MARGIN * 2
-    usable_h = PAGE_H - MARGIN * 2
     sfx_font = load_font(44)
 
     for panel in page_data["panels"]:
-        polygon = panel.get("polygon")
-        if isinstance(polygon, list) and len(polygon) >= 3:
-            pts = [
-                (
-                    MARGIN + int(round(float(pt[0]) * usable_w)),
-                    MARGIN + int(round(float(pt[1]) * usable_h)),
-                )
-                for pt in polygon
-            ]
-            xs = [p[0] for p in pts]
-            ys = [p[1] for p in pts]
-            x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
-            pw = max(1, x1 - x0)
-            ph = max(1, y1 - y0)
-
-            p_img = _load_panel_image(
-                panel, panels_dir, pw, ph, mock=mock, raw_panels=raw_panels, cover=True
-            )
+        pts = pipeline_core.compute_panel_polygon(panel)
+        x0, y0, x1, y1 = pipeline_core.compute_panel_box(panel)
+        pw, ph = x1 - x0, y1 - y0
+        p_img = _load_panel_image(
+            panel,
+            panels_dir,
+            pw,
+            ph,
+            mock=mock,
+            raw_panels=raw_panels,
+            preserve_tone=preserve_tone,
+        )
+        if pts is not None:
             mask = Image.new("L", (pw, ph), 0)
             mask_draw = ImageDraw.Draw(mask)
             rel_pts = [(px - x0, py - y0) for px, py in pts]
@@ -651,16 +623,6 @@ def compose_page(
             draw.polygon(pts, outline=(10, 10, 10), width=BORDER_W)
             safe_x0, safe_y0, safe_x1, safe_y1 = polygon_safe_box(pts)
         else:
-            xp, yp, wp, hp = panel["box"]
-            x0 = MARGIN + int(xp * usable_w)
-            y0 = MARGIN + int(yp * usable_h)
-            pw = max(1, int(wp * usable_w))
-            ph = max(1, int(hp * usable_h))
-            x1, y1 = x0 + pw, y0 + ph
-
-            p_img = _load_panel_image(
-                panel, panels_dir, pw, ph, mock=mock, raw_panels=raw_panels, cover=False
-            )
             canvas.paste(p_img, (x0, y0))
             draw.rectangle([x0, y0, x1, y1], outline=(10, 10, 10), width=BORDER_W)
             safe_x0, safe_y0, safe_x1, safe_y1 = x0, y0, x1, y1
@@ -668,17 +630,23 @@ def compose_page(
         avoid_rects: list[tuple[int, int, int, int]] = []
         sfx_raw = panel.get("sfx")
         sfx_text = str(sfx_raw) if sfx_raw else ""
-        if sfx_text.strip():
+        if show_sfx and sfx_text.strip():
             sfx_x = min(max(safe_x0 + 8, safe_x0 + 24), max(safe_x0 + 8, safe_x1 - 24))
             sfx_y = max(safe_y0 + 8, safe_y1 - 68)
-            raw_sfx = draw.textbbox((sfx_x, sfx_y), sfx_text, font=sfx_font)
-            sx0 = max(safe_x0, int(raw_sfx[0]))
-            sy0 = max(safe_y0, int(raw_sfx[1]))
-            sx1 = min(safe_x1, int(raw_sfx[2]))
-            sy1 = min(safe_y1, int(raw_sfx[3]))
+            raw_sfx = draw.textbbox(
+                (sfx_x, sfx_y), sfx_text, font=sfx_font, stroke_width=SFX_STROKE_W
+            )
+            sx0, sy0, sx1, sy1 = (int(value) for value in raw_sfx)
             if sx1 > sx0 and sy1 > sy0:
                 avoid_rects.append((sx0, sy0, sx1, sy1))
-            draw.text((sfx_x, sfx_y), sfx_text, fill=(15, 15, 15), font=sfx_font)
+            draw.text(
+                (sfx_x, sfx_y),
+                sfx_text,
+                fill=(15, 15, 15),
+                font=sfx_font,
+                stroke_width=SFX_STROKE_W,
+                stroke_fill=(255, 255, 255),
+            )
 
         for bubble in panel.get("speech_bubbles", []):
             b_rect = draw_speech_bubble(

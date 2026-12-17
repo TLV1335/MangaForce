@@ -8,9 +8,10 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 import scripts.manga_compositor as mc
+from scripts import pipeline_core
 from scripts.manga_compositor import (
     MARGIN,
     PAGE_H,
@@ -55,6 +56,9 @@ def test_diagonal_polygon_panel_renders_on_b5_page(tmp_path: Path) -> None:
     real_panel = Image.new("RGB", (400, 400), (220, 40, 40))
     ImageDraw.Draw(real_panel).ellipse([80, 80, 320, 320], fill=(30, 180, 60))
     real_panel.save(panels_dir / "diag_01.png")
+    rect_panel = Image.new("RGB", (400, 300), (230, 230, 230))
+    ImageDraw.Draw(rect_panel).rectangle([40, 40, 360, 260], fill=(90, 90, 90))
+    rect_panel.save(panels_dir / "rect_02.png")
 
     page_data = {
         "page_number": 1,
@@ -321,6 +325,14 @@ def test_shout_bubble_extra_padding_and_capped_speech_tail() -> None:
     assert all(px == (220, 220, 220) for px in _get_rgb_pixels(beyond_cap_crop))
 
 
+def test_polygon_safe_box_avoids_narrow_concave_notch() -> None:
+    poly = [(0, 0), (200, 0), (200, 200), (120, 200), (120, 40), (110, 40), (110, 200), (0, 200)]
+    box = polygon_safe_box(poly, inset=0)
+    # The safe rectangle cannot include the empty notch even if corner and
+    # midpoint samples happen to lie on polygon interior.
+    assert box[2] <= 110 or box[0] >= 120 or box[3] <= 40
+
+
 def test_polygon_bubble_stays_strictly_inside_diagonal_cut(tmp_path: Path) -> None:
     usable_w = PAGE_W - MARGIN * 2
     usable_h = PAGE_H - MARGIN * 2
@@ -441,7 +453,7 @@ def test_speech_and_narration_bubbles_avoid_sfx_bbox(
     assert not rects_overlap(speech_box, sfx_bbox)
     assert not rects_overlap(speech_box, narration_box)
 
-    # Custom drag coords (pos="custom") must not jump away from avoid_rects
+    # Custom coordinates are respected unless they would cover SFX.
     custom_box = draw_speech_bubble(
         draw,
         {
@@ -458,7 +470,7 @@ def test_speech_and_narration_bubbles_avoid_sfx_bbox(
         py1,
         avoid_rects=[sfx_bbox],
     )
-    assert custom_box[3] > sfx_bbox[1]
+    assert not rects_overlap(custom_box, sfx_bbox)
 
     # End-to-end compose_page wires sfx_bbox and previous bubbles into avoid_rects
     captured: list[tuple[tuple[int, int, int, int], list[tuple[int, int, int, int]]]] = []
@@ -515,3 +527,283 @@ def test_speech_and_narration_bubbles_avoid_sfx_bbox(
     assert len(second_avoid) == 2
     assert not rects_overlap(second_box, second_avoid[0])
     assert not rects_overlap(second_box, second_avoid[1])
+
+
+def test_t05_proportional_fit_circle_anchor_and_missing_png_raises(tmp_path: Path) -> None:
+    """T05: wide 1480x599 frame keeps circle aspect ratio & anchor_boxes; missing PNG raises."""
+    panels_dir = tmp_path / "panels"
+    panels_dir.mkdir()
+
+    # 1) Circle on 640x512 source rendered into wide 1480x599 frame (box h=0.28 -> 599px)
+    circle_img = Image.new("RGB", (640, 512), (255, 255, 255))
+    ImageDraw.Draw(circle_img).ellipse([220, 156, 420, 356], fill=(10, 10, 10))
+    circle_img.save(panels_dir / "p01_01.png")
+
+    page_circle = {
+        "page_number": 1,
+        "layout": "custom",
+        "panels": [
+            {
+                "panel_id": "p01_01",
+                "box": [0.0, 0.0, 1.0, 0.28],
+                "characters": ["minh_quan"],
+                "prompt_tags": "monochrome",
+                "speech_bubbles": [],
+            }
+        ],
+    }
+    out_circle = tmp_path / "t05_circle.png"
+    compose_page(page_circle, panels_dir, out_circle, mock=False, raw_panels=True)
+    with Image.open(out_circle) as rendered:
+        # Panel interior away from BORDER_W=6
+        interior = rendered.crop((MARGIN + 10, MARGIN + 10, MARGIN + 1470, MARGIN + 589))
+        dark_coords = [
+            (x, y)
+            for y in range(interior.height)
+            for x in range(interior.width)
+            if interior.getpixel((x, y))[0] < 50  # type: ignore[index]
+        ]
+        assert dark_coords
+        cw = max(x for x, _ in dark_coords) - min(x for x, _ in dark_coords) + 1
+        ch = max(y for _, y in dark_coords) - min(y for _, y in dark_coords) + 1
+        assert cw > 150 and ch > 150
+        assert abs((cw / ch) - 1.0) <= 0.02
+
+    # 2) Top-edge anchor_boxes preserved despite center crop_anchor on wide 1480x599 frame
+    anchor_img = Image.new("RGB", (640, 512), (255, 255, 255))
+    ImageDraw.Draw(anchor_img).rectangle([64, 26, 192, 102], fill=(12, 12, 12))
+    anchor_img.save(panels_dir / "p01_02.png")
+
+    page_anchor = {
+        "page_number": 1,
+        "layout": "custom",
+        "panels": [
+            {
+                "panel_id": "p01_02",
+                "box": [0.0, 0.0, 1.0, 0.28],
+                "crop_anchor": {"x": 0.5, "y": 0.5},
+                "anchor_boxes": [{"label": "button", "box": [0.1, 0.05, 0.2, 0.15]}],
+                "characters": ["minh_quan"],
+                "prompt_tags": "monochrome",
+                "speech_bubbles": [],
+            }
+        ],
+    }
+    out_anchor = tmp_path / "t05_anchor.png"
+    compose_page(page_anchor, panels_dir, out_anchor, mock=False, raw_panels=True)
+    with Image.open(out_anchor) as rendered_anchor:
+        interior = rendered_anchor.crop((MARGIN + 10, MARGIN + 10, MARGIN + 1470, MARGIN + 589))
+        dark_count = sum(1 for px in _get_rgb_pixels(interior) if px[0] < 50)
+        assert dark_count > 1000
+
+    # 3) Missing PNG with mock=False must raise FileNotFoundError (no silent mock fallback)
+    missing_page = {
+        "page_number": 1,
+        "layout": "custom",
+        "panels": [
+            {
+                "panel_id": "missing_panel",
+                "box": [0.0, 0.0, 1.0, 0.5],
+                "characters": ["minh_quan"],
+                "prompt_tags": "monochrome",
+                "speech_bubbles": [],
+            }
+        ],
+    }
+    with pytest.raises(FileNotFoundError, match="missing_panel"):
+        compose_page(missing_page, panels_dir, tmp_path / "fail.png", mock=False)
+
+
+def test_p0_anchor_array_and_object_preserve_same_right_edge_content() -> None:
+    image = Image.new("RGB", (100, 100), (255, 255, 255))
+    ImageDraw.Draw(image).rectangle([75, 20, 94, 59], fill=(20, 20, 20))
+    array_box = [0.75, 0.2, 0.2, 0.4]
+    object_box = {"label": "right_edge", "box": array_box}
+
+    x, y, w, h = pipeline_core.anchor_box_xywh(array_box)
+    assert pipeline_core.anchor_box_xywh(object_box) == (x, y, w, h)
+    array_result = pipeline_core.fit_image_proportional(
+        image, 50, 100, crop_anchor=(0.5, 0.5), anchor_boxes=[array_box]
+    )
+    object_result = pipeline_core.fit_image_proportional(
+        image, 50, 100, crop_anchor=(0.5, 0.5), anchor_boxes=[object_box]
+    )
+
+    assert array_result.size == object_result.size == (50, 100)
+    assert ImageChops.difference(array_result, object_result).getbbox() is None
+    assert sum(array_result.convert("L").histogram()[:50]) > 500
+
+
+def test_p0_anchor_too_wide_warns_that_crop_cannot_preserve_it() -> None:
+    image = Image.new("RGB", (200, 100), (255, 255, 255))
+    with pytest.warns(UserWarning, match="anchor_boxes"):
+        pipeline_core.fit_image_proportional(
+            image,
+            80,
+            80,
+            anchor_boxes=[[0.1, 0.1, 0.9, 0.8]],
+        )
+
+
+def test_p0_extreme_ratio_warns_before_render() -> None:
+    with pytest.warns(UserWarning, match="crop"):
+        pipeline_core.choose_render_dimensions(10000, 100)
+
+
+def test_p0_warns_about_polygon_and_fixed_refine_crop() -> None:
+    anchor = [[0.8, 0.7, 0.1, 0.1]]
+    with pytest.warns(UserWarning, match="anchor_boxes.*polygon"):
+        pipeline_core.cover_crop(
+            (100, 100), (100, 100), anchor_boxes=anchor, polygon=[(0, 0), (100, 0), (0, 100)]
+        )
+    with pytest.warns(UserWarning, match="anchor_boxes.*refine"):
+        pipeline_core.cover_crop((200, 100), (100, 100), anchor_boxes=anchor, fixed_center=True)
+
+
+@pytest.mark.parametrize("tier", ["draft", "final"])
+def test_p0_page_one_panel_dimensions_keep_crop_below_five_percent(tier: str) -> None:
+    page_one_frames = [(1480, 617), (622, 417), (829, 417), (1480, 696)]
+    frames = page_one_frames + [(height, width) for width, height in page_one_frames]
+
+    for target_w, target_h in frames:
+        render_w, render_h = pipeline_core.choose_render_dimensions(target_w, target_h, tier=tier)
+        if tier == "draft":
+            assert 950_000 <= render_w * render_h <= 1_050_000
+            assert max(render_w, render_h) / min(render_w, render_h) <= 2.4
+        assert render_w % 64 == render_h % 64 == 0
+        scale = max(target_w / render_w, target_h / render_h)
+        resized_w = round(render_w * scale)
+        resized_h = round(render_h * scale)
+        crop_fraction = 1 - (target_w * target_h) / (resized_w * resized_h)
+        if tier == "final":
+            dw, dh = pipeline_core.choose_render_dimensions(target_w, target_h, tier="draft")
+            scale = max(render_w / dw, render_h / dh)
+            retained = (render_w * render_h) / (round(dw * scale) * round(dh * scale))
+            assert (1 - crop_fraction) * retained > 0.95
+        assert crop_fraction < 0.05, (
+            tier,
+            (target_w, target_h),
+            (render_w, render_h),
+            crop_fraction,
+        )
+
+
+@pytest.mark.parametrize("use_polygon", [False, True])
+def test_p0_compositor_dimensions_match_shared_panel_box(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, use_polygon: bool
+) -> None:
+    captured: list[tuple[int, int]] = []
+
+    def fake_load_panel_image(
+        panel: dict[str, object],
+        panels_dir: Path,
+        pw: int,
+        ph: int,
+        mock: bool,
+        raw_panels: bool,
+        preserve_tone: bool = False,
+    ) -> Image.Image:
+        del panel, panels_dir, mock, raw_panels, preserve_tone
+        captured.append((pw, ph))
+        return Image.new("RGB", (pw, ph), (255, 255, 255))
+
+    monkeypatch.setattr(mc, "_load_panel_image", fake_load_panel_image)
+    panel: dict[str, object] = {
+        "panel_id": "geometry",
+        "box": [0.0, 0.0, 0.42, 0.195],
+        "characters": [],
+        "prompt_tags": "monochrome",
+        "speech_bubbles": [],
+    }
+    if use_polygon:
+        panel["polygon"] = [[0.0, 0.0], [0.56, 0.0], [0.5, 0.5], [0.0, 0.5]]
+        panel["box"] = [0.0, 0.0, 0.56, 0.5]
+    expected = pipeline_core.compute_panel_box(panel)
+    compose_page(
+        {"page_number": 1, "layout": "custom", "panels": [panel]},
+        Path("."),
+        tmp_path / "geometry.png",
+        mock=True,
+        show_sfx=False,
+    )
+
+    assert captured == [(expected[2] - expected[0], expected[3] - expected[1])]
+
+
+def test_t06_sfx_high_contrast_halo_and_flags(tmp_path: Path) -> None:
+    """T06: dark SFX stays readable via white stroke halo; show_sfx & preserve_tone work."""
+    panels_dir = tmp_path / "panels"
+    panels_dir.mkdir()
+
+    dark_panel = Image.new("RGB", (800, 600), (15, 15, 15))
+    dark_path = panels_dir / "dark_01.png"
+    dark_panel.save(dark_path)
+    original_dark_bytes = dark_path.read_bytes()
+
+    page_sfx = {
+        "page_number": 1,
+        "layout": "custom",
+        "panels": [
+            {
+                "panel_id": "dark_01",
+                "box": [0.0, 0.0, 0.6, 0.4],
+                "sfx": "ĐOÀNG!!",
+                "characters": ["hieu"],
+                "prompt_tags": "monochrome",
+                "speech_bubbles": [],
+            }
+        ],
+    }
+
+    usable_w = PAGE_W - MARGIN * 2
+    usable_h = PAGE_H - MARGIN * 2
+    px0 = MARGIN
+    px1 = MARGIN + int(0.6 * usable_w)
+    py1 = MARGIN + int(0.4 * usable_h)
+    sfx_zone = (px0 + 16, py1 - 90, min(px1 - 10, px0 + 360), py1 - 8)
+
+    out_with_sfx = tmp_path / "with_sfx.png"
+    compose_page(page_sfx, panels_dir, out_with_sfx, mock=False, raw_panels=True, show_sfx=True)
+    with Image.open(out_with_sfx) as img_sfx:
+        zone_pixels = _get_rgb_pixels(img_sfx.crop(sfx_zone))
+        assert any(r >= 240 and g >= 240 and b >= 240 for r, g, b in zone_pixels)
+        assert any(r <= 30 and g <= 30 and b <= 30 for r, g, b in zone_pixels)
+
+    out_no_sfx = tmp_path / "no_sfx.png"
+    compose_page(page_sfx, panels_dir, out_no_sfx, mock=False, raw_panels=True, show_sfx=False)
+    with Image.open(out_no_sfx) as img_no_sfx:
+        zone_pixels = _get_rgb_pixels(img_no_sfx.crop(sfx_zone))
+        assert all(px == (15, 15, 15) for px in zone_pixels)
+    assert dark_path.read_bytes() == original_dark_bytes
+
+    # preserve_tone=True keeps midtone screentone values instead of stretching via autocontrast
+    tone_panel = Image.new("RGB", (600, 600), (65, 65, 65))
+    ImageDraw.Draw(tone_panel).rectangle([300, 0, 599, 599], fill=(185, 185, 185))
+    tone_panel.save(panels_dir / "tone_01.png")
+    page_tone = {
+        "page_number": 1,
+        "layout": "custom",
+        "panels": [
+            {
+                "panel_id": "tone_01",
+                "box": [0.0, 0.0, 0.5, 0.5],
+                "characters": ["hieu"],
+                "prompt_tags": "monochrome",
+                "speech_bubbles": [],
+            }
+        ],
+    }
+
+    out_preserved = tmp_path / "tone_preserved.png"
+    compose_page(page_tone, panels_dir, out_preserved, mock=False, preserve_tone=True)
+    with Image.open(out_preserved) as img_pres:
+        assert img_pres.getpixel((MARGIN + 100, MARGIN + 300)) == (65, 65, 65)
+        assert img_pres.getpixel((MARGIN + 500, MARGIN + 300)) == (185, 185, 185)
+
+    out_stretched = tmp_path / "tone_stretched.png"
+    compose_page(page_tone, panels_dir, out_stretched, mock=False, preserve_tone=False)
+    with Image.open(out_stretched) as img_stretch:
+        left_px = img_stretch.getpixel((MARGIN + 100, MARGIN + 300))
+        right_px = img_stretch.getpixel((MARGIN + 500, MARGIN + 300))
+        assert left_px[0] < 20  # type: ignore[index]
+        assert right_px[0] > 235  # type: ignore[index]

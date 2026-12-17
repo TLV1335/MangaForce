@@ -304,3 +304,211 @@ def test_pages_path_traversal_rejected(reviewer_env: dict[str, Any], raw_path: s
         assert resp.status in {403, 404}
     finally:
         conn.close()
+
+
+def _make_solid_png_bytes(color: tuple[int, int, int]) -> bytes:
+    img = Image.new("RGB", (64, 64), color)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_t09_transactional_reroll_draft_and_error_preserves_storyboard_and_active_png(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sb_path = tmp_path / "storyboard.json"
+    panels_dir = tmp_path / "panels"
+    drafts_dir = tmp_path / "drafts"
+    pages_dir = tmp_path / "pages"
+    panels_dir.mkdir()
+    drafts_dir.mkdir()
+    pages_dir.mkdir()
+    shutil.copy2(DEMO_PAGE_PATH, sb_path)
+
+    initial_draft = _make_solid_png_bytes((200, 200, 200))
+    initial_final = _make_solid_png_bytes((150, 150, 150))
+    (drafts_dir / "p01_01.png").write_bytes(initial_draft)
+    (panels_dir / "p01_01.png").write_bytes(initial_final)
+
+    captured_modes: list[str] = []
+    should_fail = False
+
+    def fake_render_storyboard(**kwargs: Any) -> list[Path]:
+        captured_modes.append(str(kwargs.get("mode")))
+        if should_fail:
+            raise RuntimeError("simulated ComfyUI tunnel drop")
+        out = Path(kwargs["out_dir"]) / f"{kwargs['panel_id_filter']}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(_make_solid_png_bytes((90, 90, 90)))
+        return [out]
+
+    monkeypatch.setattr(reviewer_server.comfy_client, "render_storyboard", fake_render_storyboard)
+
+    server = reviewer_server.create_server(
+        storyboard_path=sb_path,
+        panels_dir=panels_dir,
+        pages_dir=pages_dir,
+        host="127.0.0.1",
+        port=0,
+        mock=False,
+        comfy_server="http://127.0.0.1:8188",
+        workspace_dir=ROOT,
+        drafts_dir=drafts_dir,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    base_url = f"http://{host}:{port}"
+    try:
+        # 1. Draft reroll stays in draft mode and leaves panels/p01_01.png untouched
+        st_ok, _, body_ok = _http_request(
+            base_url,
+            "POST",
+            "/api/reroll",
+            {"panel_id": "p01_01", "mode": "draft", "seed": 505},
+        )
+        assert st_ok == 200
+        resp_ok = json.loads(body_ok.decode("utf-8"))
+        assert resp_ok["render_mode"] == "draft"
+        assert resp_ok["selected"] is True
+        assert captured_modes == ["draft"]
+        assert (panels_dir / "p01_01.png").read_bytes() == initial_final
+        assert (drafts_dir / "p01_01.png").read_bytes() != initial_draft
+
+        # 2. Failed reroll does NOT mutate storyboard.json or active draft PNG
+        sb_before = sb_path.read_text(encoding="utf-8")
+        draft_before = (drafts_dir / "p01_01.png").read_bytes()
+        should_fail = True
+        st_err, _, body_err = _http_request(
+            base_url,
+            "POST",
+            "/api/reroll",
+            {
+                "panel_id": "p01_01",
+                "mode": "draft",
+                "seed": 999999,
+                "prompt_tags": "1girl, changed tags, forest, monochrome",
+            },
+        )
+        assert st_err == 502
+        assert json.loads(body_err.decode("utf-8"))["ok"] is False
+        assert sb_path.read_text(encoding="utf-8") == sb_before
+        assert (drafts_dir / "p01_01.png").read_bytes() == draft_before
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5.0)
+
+
+def test_t14_approval_invalidation_and_unselected_reroll_preserves_approvals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sb_path = tmp_path / "storyboard.json"
+    panels_dir = tmp_path / "panels"
+    drafts_dir = tmp_path / "drafts"
+    pages_dir = tmp_path / "pages"
+    panels_dir.mkdir()
+    drafts_dir.mkdir()
+    pages_dir.mkdir()
+
+    sb = json.loads(DEMO_PAGE_PATH.read_text(encoding="utf-8"))
+    # Add intent so typo edits classify as dialogue_only while meaning changes invalidate A
+    sb["pages"][0]["panels"][0]["speech_bubbles"][0]["intent"] = "shout_warning"
+    sb_path.write_text(json.dumps(sb, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    for pan in sb["pages"][0]["panels"]:
+        (drafts_dir / f"{pan['panel_id']}.png").write_bytes(_make_solid_png_bytes((180, 180, 180)))
+
+    def fake_render_storyboard(**kwargs: Any) -> list[Path]:
+        out = Path(kwargs["out_dir"]) / f"{kwargs['panel_id_filter']}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(_make_solid_png_bytes((40, 40, 40)))
+        return [out]
+
+    monkeypatch.setattr(reviewer_server.comfy_client, "render_storyboard", fake_render_storyboard)
+
+    server = reviewer_server.create_server(
+        storyboard_path=sb_path,
+        panels_dir=panels_dir,
+        pages_dir=pages_dir,
+        host="127.0.0.1",
+        port=0,
+        mock=False,
+        comfy_server="http://127.0.0.1:8188",
+        workspace_dir=ROOT,
+        drafts_dir=drafts_dir,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    base_url = f"http://{host}:{port}"
+    try:
+        # Approve Gate A and Gate B
+        st_a, _, _ = _http_request(base_url, "POST", "/api/approve", {"gate": "nemu"})
+        st_b, _, _ = _http_request(base_url, "POST", "/api/approve", {"gate": "draft"})
+        assert st_a == 200 and st_b == 200
+
+        _, _, sb_body = _http_request(base_url, "GET", "/api/storyboard")
+        sb_get = json.loads(sb_body.decode("utf-8"))
+        assert sb_get["nemu_approval"] is True
+        assert sb_get["draft_approval"] is True
+        assert sb_get["page_approval"] is True
+        assert len(sb_get["nemu_hash"]) == 64
+        assert len(sb_get["layout_hash"]) == 64
+
+        # 1. Reroll with select=False keeps active PNG and both Gate A & Gate B approvals intact
+        active_before = (drafts_dir / "p01_01.png").read_bytes()
+        st_unsel, _, body_unsel = _http_request(
+            base_url,
+            "POST",
+            "/api/reroll",
+            {"panel_id": "p01_01", "mode": "draft", "select": False, "seed": 808},
+        )
+        assert st_unsel == 200
+        assert json.loads(body_unsel.decode("utf-8"))["selected"] is False
+        assert (drafts_dir / "p01_01.png").read_bytes() == active_before
+        _, _, sb_after_unsel = _http_request(base_url, "GET", "/api/storyboard")
+        parsed_unsel = json.loads(sb_after_unsel.decode("utf-8"))
+        assert parsed_unsel["nemu_approval"] is True
+        assert parsed_unsel["draft_approval"] is True
+
+        # 2. Typo fix (dialogue_only, intent unchanged) keeps Gate A, invalidates Gate B
+        edited = json.loads(sb_path.read_text(encoding="utf-8"))
+        edited["pages"][0]["panels"][0]["speech_bubbles"][0]["text"] = "Bỏ Hinata xuống ngay!"
+        st_typo, _, _ = _http_request(base_url, "POST", "/api/storyboard", edited)
+        assert st_typo == 200
+        _, _, sb_after_typo = _http_request(base_url, "GET", "/api/storyboard")
+        parsed_typo = json.loads(sb_after_typo.decode("utf-8"))
+        assert parsed_typo["nemu_approval"] is True
+        assert parsed_typo["draft_approval"] is None
+
+        # 3. Re-approve Gate B, then change dialogue intent -> invalidates BOTH Gate A and Gate B
+        st_b2, _, _ = _http_request(base_url, "POST", "/api/approve", {"gate": "draft"})
+        assert st_b2 == 200
+        edited2 = json.loads(sb_path.read_text(encoding="utf-8"))
+        edited2["pages"][0]["panels"][0]["speech_bubbles"][0]["intent"] = "whisper_secret"
+        st_meaning, _, _ = _http_request(base_url, "POST", "/api/storyboard", edited2)
+        assert st_meaning == 200
+        _, _, sb_after_meaning = _http_request(base_url, "GET", "/api/storyboard")
+        parsed_meaning = json.loads(sb_after_meaning.decode("utf-8"))
+        assert parsed_meaning["nemu_approval"] is None
+        assert parsed_meaning["draft_approval"] is None
+
+        # 4. Re-approve Gate A & Gate B, then swap panel order (layout_changed) -> invalidates A & B
+        _http_request(base_url, "POST", "/api/approve", {"gate": "nemu"})
+        _http_request(base_url, "POST", "/api/approve", {"gate": "draft"})
+        edited3 = json.loads(sb_path.read_text(encoding="utf-8"))
+        panels = edited3["pages"][0]["panels"]
+        panels[0], panels[1] = panels[1], panels[0]
+        st_order, _, _ = _http_request(base_url, "POST", "/api/storyboard", edited3)
+        assert st_order == 200
+        _, _, sb_after_order = _http_request(base_url, "GET", "/api/storyboard")
+        parsed_order = json.loads(sb_after_order.decode("utf-8"))
+        assert parsed_order["nemu_approval"] is None
+        assert parsed_order["draft_approval"] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5.0)

@@ -70,7 +70,10 @@ def _assert_acyclic(workflow: dict[str, dict[str, Any]]) -> None:
         dfs(nid)
 
 
-@pytest.mark.parametrize("filename", ["manga_panel_api.json", "oc_ref_api.json"])
+@pytest.mark.parametrize(
+    "filename",
+    ["manga_panel_api.json", "manga_refine_api.json", "oc_ref_api.json"],
+)
 def test_workflow_structure_links_and_safety(filename: str) -> None:
     raw_text = (WORKFLOWS_DIR / filename).read_text(encoding="utf-8")
     for pattern in FORBIDDEN_STRING_PATTERNS:
@@ -258,3 +261,88 @@ def test_oc_ref_api_nodes_and_bindings() -> None:
         "model": ["8", 0],
         "multiplier": 0.7,
     }
+
+
+def test_manga_refine_api_nodes_and_bindings() -> None:
+    wf = _load_workflow("manga_refine_api.json")
+
+    expected_types = {
+        "1": "CheckpointLoaderSimple",
+        "2": "CLIPTextEncode",
+        "3": "CLIPTextEncode",
+        "4": "LoadImage",
+        "5": "ImageScale",
+        "6": "VAEEncode",
+        "7": "ModelSamplingDiscrete",
+        "8": "RescaleCFG",
+        "9": "KSampler",
+        "10": "VAEDecode",
+        "11": "SaveImage",
+        "14": "UltralyticsDetectorProvider",
+        "15": "FaceDetailer",
+    }
+    assert set(wf.keys()) == set(expected_types.keys())
+    for node_id, class_type in expected_types.items():
+        assert wf[node_id]["class_type"] == class_type
+
+    assert wf["4"]["inputs"]["image"] == "draft_panel.png"
+    assert wf["5"]["inputs"]["image"] == ["4", 0]
+    assert wf["5"]["inputs"]["upscale_method"] == "lanczos"
+    assert wf["5"]["inputs"]["crop"] == "center"
+    assert wf["6"]["inputs"] == {"pixels": ["5", 0], "vae": ["1", 2]}
+    assert wf["7"]["inputs"] == {
+        "model": ["1", 0],
+        "sampling": "v_prediction",
+        "zsnr": True,
+    }
+    assert wf["8"]["inputs"] == {"model": ["7", 0], "multiplier": 0.7}
+    assert wf["9"]["inputs"]["model"] == ["8", 0]
+    assert wf["9"]["inputs"]["latent_image"] == ["6", 0]
+    assert wf["9"]["inputs"]["denoise"] == 0.5
+    assert wf["11"]["inputs"]["images"] == ["15", 0]
+
+
+def test_bound_draft_and_refine_workflow_graphs() -> None:
+    from scripts.comfy_client import _bypass_eps_adapters, bind_panel_workflow, bind_refine_workflow
+
+    panel_tpl = _load_workflow("manga_panel_api.json")
+    panel = {"panel_id": "p01_01"}
+    draft_wf = bind_panel_workflow(
+        panel_tpl,
+        panel=panel,
+        positive_prompt="monochrome, manga, 1boy sitting at desk, dark room",
+        negative_prompt="color",
+        width=1536,
+        height=640,
+        seed=42,
+    )
+    _bypass_eps_adapters(draft_wf)
+    draft_wf.pop("14", None)
+    draft_wf.pop("15", None)
+    draft_wf["12"]["inputs"]["steps"] = 28
+    draft_wf["16"]["inputs"]["images"] = ["13", 0]
+    assert "14" not in draft_wf and "15" not in draft_wf
+    assert draft_wf["16"]["inputs"]["images"] == ["13", 0]
+    assert draft_wf["12"]["inputs"]["model"] == ["18", 0]
+
+    refine_tpl = _load_workflow("manga_refine_api.json")
+    refine_wf = bind_refine_workflow(
+        refine_tpl,
+        panel=panel,
+        positive_prompt="monochrome, manga, 1boy sitting at desk, dark room",
+        negative_prompt="color",
+        draft_filename="approved_r01.png",
+        width=1472,
+        height=640,
+        seed=42,
+    )
+    assert refine_wf["4"]["inputs"]["image"] == "approved_r01.png"
+    assert refine_wf["5"]["inputs"]["crop"] == "center"
+    assert refine_wf["6"]["inputs"]["pixels"] == ["5", 0]
+    assert refine_wf["11"]["inputs"]["images"] == ["15", 0]
+
+    # Without detector, bypass FaceDetailer and route SaveImage directly from VAEDecode ("10")
+    refine_wf.pop("14", None)
+    refine_wf.pop("15", None)
+    refine_wf["11"]["inputs"]["images"] = ["10", 0]
+    assert refine_wf["11"]["inputs"]["images"] == ["10", 0]

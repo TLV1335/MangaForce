@@ -9,11 +9,15 @@ and re-composes B5 manga pages via manga_compositor.
 from __future__ import annotations
 
 import argparse
+import copy
+import io
 import json
 import logging
 import math
 import os
+import re
 import secrets
+import tempfile
 import threading
 import urllib.parse
 from dataclasses import dataclass, field
@@ -22,15 +26,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from PIL import Image
+
 if TYPE_CHECKING:
-    import comfy_client
-    import manga_compositor
+    from scripts import comfy_client, manga_compositor, pipeline_core
 else:
     try:
-        from scripts import comfy_client, manga_compositor
+        from scripts import comfy_client, manga_compositor, pipeline_core
     except ImportError:
         import comfy_client
         import manga_compositor
+        import pipeline_core
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 ROOT = PLUGIN_ROOT
@@ -224,6 +230,14 @@ def validate_storyboard_payload(sb: dict[str, Any]) -> list[str]:
     return errors
 
 
+VALID_REROLL_MODES = frozenset({"draft", "refine", "final"})
+_REV_FILE_RE = re.compile(r"^r(\d+)\.png$")
+_TRANSIENT_PAGE_KEYS = frozenset({"nemu_hash", "layout_hash", "gate_a", "gate_b", "revisions"})
+_TRANSIENT_ROOT_KEYS = frozenset(
+    {"nemu_approval", "draft_approval", "page_approval", "nemu_hash", "layout_hash"}
+)
+
+
 @dataclass
 class ReviewerContext:
     """Shared configuration and synchronization state for the reviewer HTTP server."""
@@ -235,7 +249,18 @@ class ReviewerContext:
     comfy_server: str | None = None
     registry_path: Path | None = None
     workspace_dir: Path = field(default_factory=lambda: Path("."))
+    drafts_dir: Path | None = None
+    draft_pages_dir: Path | None = None
+    chapter_out_dir: Path | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def __post_init__(self) -> None:
+        if self.chapter_out_dir is None:
+            self.chapter_out_dir = self.storyboard_path.parent
+        if self.drafts_dir is None:
+            self.drafts_dir = self.chapter_out_dir / "drafts"
+        if self.draft_pages_dir is None:
+            self.draft_pages_dir = self.chapter_out_dir / "draft_pages"
 
 
 class _ReviewerHTTPServer(ThreadingHTTPServer):
@@ -256,33 +281,268 @@ def _page_filename(page_number: int) -> str:
     return f"page_{page_number:02d}.png"
 
 
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    content = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    _atomic_write_bytes(path, content.encode("utf-8"))
+
+
+def _mode_base_dir(ctx: ReviewerContext, render_mode: str) -> Path:
+    if render_mode == "draft":
+        assert ctx.drafts_dir is not None
+        return ctx.drafts_dir
+    return ctx.panels_dir
+
+
+def _list_revisions(base_dir: Path, panel_id: str, mode: str) -> list[dict[str, Any]]:
+    rev_dir = base_dir / panel_id
+    if not rev_dir.is_dir():
+        return []
+    active_png = base_dir / f"{panel_id}.png"
+    active_sha = pipeline_core.sha256_file(active_png) if active_png.is_file() else None
+    entries: list[tuple[int, dict[str, Any]]] = []
+    for png_path in rev_dir.iterdir():
+        if not png_path.is_file():
+            continue
+        match = _REV_FILE_RE.fullmatch(png_path.name)
+        if not match:
+            continue
+        rev_num = int(match.group(1))
+        meta_path = rev_dir / f"r{rev_num:02d}.json"
+        meta: dict[str, Any] = {}
+        if meta_path.is_file():
+            try:
+                raw_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(raw_meta, dict):
+                    meta = raw_meta
+            except (OSError, json.JSONDecodeError):
+                meta = {}
+        sha = pipeline_core.sha256_file(png_path)
+        entries.append(
+            (
+                rev_num,
+                {
+                    "revision": rev_num,
+                    "filename": png_path.name,
+                    "mode": mode,
+                    "sha256": sha,
+                    "selected": active_sha is not None and sha == active_sha,
+                    "seed": meta.get("seed"),
+                    "pose_id": meta.get("pose_id"),
+                    "created_at": meta.get("created_at"),
+                },
+            )
+        )
+    entries.sort(key=lambda item: item[0])
+    return [item[1] for item in entries]
+
+
+def _next_revision_number(rev_dir: Path) -> int:
+    if not rev_dir.is_dir():
+        return 1
+    max_rev = 0
+    for path in rev_dir.iterdir():
+        if not path.is_file():
+            continue
+        match = _REV_FILE_RE.fullmatch(path.name)
+        if match:
+            max_rev = max(max_rev, int(match.group(1)))
+    return max_rev + 1
+
+
+def _snapshot_active_if_untracked(
+    base_dir: Path,
+    panel_id: str,
+    panel_data: dict[str, Any],
+    mode: str,
+) -> None:
+    active_png = base_dir / f"{panel_id}.png"
+    rev_dir = base_dir / panel_id
+    if not active_png.is_file() or _next_revision_number(rev_dir) > 1:
+        return
+    png_bytes = active_png.read_bytes()
+    rev_path = rev_dir / "r01.png"
+    meta_path = rev_dir / "r01.json"
+    _atomic_write_bytes(rev_path, png_bytes)
+    _atomic_write_json(
+        meta_path,
+        {
+            "revision": 1,
+            "panel_id": panel_id,
+            "mode": mode,
+            "seed": panel_data.get("seed"),
+            "pose_id": panel_data.get("pose_id"),
+            "prompt_tags": panel_data.get("prompt_tags"),
+            "sha256": pipeline_core.sha256_bytes(png_bytes),
+            "created_at": pipeline_core._utc_now_iso(),
+        },
+    )
+
+
+def _save_revision(
+    base_dir: Path,
+    panel_id: str,
+    png_bytes: bytes,
+    *,
+    mode: str,
+    seed: int | None,
+    pose_id: Any,
+    prompt_tags: Any,
+) -> tuple[int, Path, str]:
+    rev_dir = base_dir / panel_id
+    rev_num = _next_revision_number(rev_dir)
+    rev_path = rev_dir / f"r{rev_num:02d}.png"
+    meta_path = rev_dir / f"r{rev_num:02d}.json"
+    sha = pipeline_core.sha256_bytes(png_bytes)
+    _atomic_write_bytes(rev_path, png_bytes)
+    _atomic_write_json(
+        meta_path,
+        {
+            "revision": rev_num,
+            "panel_id": panel_id,
+            "mode": mode,
+            "seed": seed,
+            "pose_id": pose_id,
+            "prompt_tags": prompt_tags,
+            "sha256": sha,
+            "created_at": pipeline_core._utc_now_iso(),
+        },
+    )
+    return rev_num, rev_path, sha
+
+
+def _strip_transient_storyboard_fields(sb: dict[str, Any]) -> dict[str, Any]:
+    cleaned = copy.deepcopy(sb)
+    for key in _TRANSIENT_ROOT_KEYS:
+        cleaned.pop(key, None)
+    for page in cleaned.get("pages", []):
+        if not isinstance(page, dict):
+            continue
+        for key in _TRANSIENT_PAGE_KEYS:
+            page.pop(key, None)
+        for gate_key in ("nemu_approval", "draft_approval", "page_approval"):
+            if gate_key in page and isinstance(page[gate_key], dict):
+                page[gate_key] = bool(page[gate_key].get("approved")) or None
+    return cleaned
+
+
+def _sync_page_approval_flags(ctx: ReviewerContext, page: dict[str, Any]) -> None:
+    assert ctx.chapter_out_dir is not None
+    pnum = int(page["page_number"])
+    ok_a, _ = pipeline_core.check_gate_a(ctx.chapter_out_dir, pnum, page)
+    ok_b, _ = pipeline_core.check_gate_b(ctx.chapter_out_dir, pnum, page)
+    page["nemu_approval"] = True if ok_a else None
+    page["draft_approval"] = True if ok_b else None
+    page["page_approval"] = True if ok_b else None
+
+
+def _enrich_storyboard_for_get(ctx: ReviewerContext, sb: dict[str, Any]) -> dict[str, Any]:
+    assert ctx.chapter_out_dir is not None
+    assert ctx.drafts_dir is not None
+    enriched = copy.deepcopy(sb)
+    pages = [p for p in enriched.get("pages", []) if isinstance(p, dict)]
+    for pg in pages:
+        pnum = int(pg["page_number"])
+        nemu_hash = pipeline_core.compute_nemu_hash(pg)
+        layout_hash = pipeline_core.compute_layout_hash(pg)
+        ok_a, reason_a = pipeline_core.check_gate_a(ctx.chapter_out_dir, pnum, pg)
+        ok_b, reason_b = pipeline_core.check_gate_b(ctx.chapter_out_dir, pnum, pg)
+        rec = pipeline_core.load_page_approval(ctx.chapter_out_dir, pnum)
+        pg["nemu_approval"] = True if ok_a else None
+        pg["draft_approval"] = True if ok_b else None
+        pg["page_approval"] = True if ok_b else None
+        pg["nemu_hash"] = nemu_hash
+        pg["layout_hash"] = layout_hash
+        pg["gate_a"] = {
+            "approved": ok_a,
+            "reason": reason_a,
+            "record": rec.get("nemu_approval"),
+        }
+        pg["gate_b"] = {
+            "approved": ok_b,
+            "reason": reason_b,
+            "record": rec.get("page_approval") or rec.get("draft_approval"),
+        }
+        revs: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        for panel in pg.get("panels", []):
+            if not isinstance(panel, dict) or not panel.get("panel_id"):
+                continue
+            pid = str(panel["panel_id"])
+            revs[pid] = {
+                "draft": _list_revisions(ctx.drafts_dir, pid, "draft"),
+                "final": _list_revisions(ctx.panels_dir, pid, "final"),
+            }
+        pg["revisions"] = revs
+
+    if pages:
+        enriched["nemu_approval"] = all(p.get("nemu_approval") is True for p in pages) or None
+        enriched["draft_approval"] = all(p.get("draft_approval") is True for p in pages) or None
+        enriched["page_approval"] = all(p.get("page_approval") is True for p in pages) or None
+        enriched["nemu_hash"] = pages[0]["nemu_hash"]
+        enriched["layout_hash"] = pages[0]["layout_hash"]
+    else:
+        enriched["nemu_approval"] = None
+        enriched["draft_approval"] = None
+        enriched["page_approval"] = None
+        enriched["nemu_hash"] = None
+        enriched["layout_hash"] = None
+    return enriched
+
+
+def _all_page_panels_exist(page: dict[str, Any], source_dir: Path) -> bool:
+    panel_ids = [
+        str(p["panel_id"])
+        for p in page.get("panels", [])
+        if isinstance(p, dict) and p.get("panel_id")
+    ]
+    return bool(panel_ids) and all((source_dir / f"{pid}.png").is_file() for pid in panel_ids)
+
+
 def _compose_pages_locked(
     ctx: ReviewerContext,
     storyboard: dict[str, Any],
     only_missing: bool = False,
 ) -> list[str]:
+    assert ctx.drafts_dir is not None
+    assert ctx.draft_pages_dir is not None
     composed: list[str] = []
     for page in storyboard.get("pages", []):
         pnum = int(page["page_number"])
         filename = _page_filename(pnum)
         out_path = ctx.pages_dir / filename
-        if only_missing and out_path.is_file():
+        if ctx.mock or _all_page_panels_exist(page, ctx.panels_dir):
+            if not (only_missing and out_path.is_file()):
+                manga_compositor.compose_page(page, ctx.panels_dir, out_path, mock=ctx.mock)
             composed.append(filename)
-            continue
-        manga_compositor.compose_page(page, ctx.panels_dir, out_path, mock=ctx.mock)
-        composed.append(filename)
+        if _all_page_panels_exist(page, ctx.drafts_dir):
+            draft_out = ctx.draft_pages_dir / filename
+            if not (only_missing and draft_out.is_file()):
+                ctx.draft_pages_dir.mkdir(parents=True, exist_ok=True)
+                manga_compositor.compose_page(page, ctx.drafts_dir, draft_out, mock=False)
     return composed
 
 
-def _safe_page_path(pages_dir: Path, raw_path: str) -> tuple[Path | None, int]:
+def _safe_page_path(base_dir_arg: Path, prefix: str, raw_path: str) -> tuple[Path | None, int]:
     unquoted = urllib.parse.unquote(raw_path)
-    if not unquoted.startswith("/pages/"):
+    if not unquoted.startswith(prefix):
         return None, HTTPStatus.NOT_FOUND
-    rel = unquoted[len("/pages/") :]
+    rel = unquoted[len(prefix) :]
     if not rel or "\x00" in rel or "/" in rel or "\\" in rel or ".." in rel:
         return None, HTTPStatus.FORBIDDEN
 
-    base_dir = pages_dir.resolve()
+    base_dir = base_dir_arg.resolve()
     candidate = (base_dir / rel).resolve()
     if not candidate.is_relative_to(base_dir) or candidate == base_dir:
         return None, HTTPStatus.FORBIDDEN
@@ -385,7 +645,8 @@ class ReviewerRequestHandler(BaseHTTPRequestHandler):
                     )
                     return
                 data = json.loads(ctx.storyboard_path.read_text(encoding="utf-8"))
-            self._send_json(HTTPStatus.OK, data)
+                enriched = _enrich_storyboard_for_get(ctx, data)
+            self._send_json(HTTPStatus.OK, enriched)
             return
 
         if path == "/api/poses":
@@ -393,8 +654,36 @@ class ReviewerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, poses)
             return
 
+        if path == "/api/revisions":
+            qs = urllib.parse.parse_qs(parsed_url.query)
+            panel_id = (qs.get("panel_id") or [""])[0].strip()
+            mode = (qs.get("mode") or ["draft"])[0].strip()
+            if not panel_id or mode not in VALID_REROLL_MODES:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Invalid panel_id or mode"},
+                )
+                return
+            ctx = self.server.context
+            base_dir = _mode_base_dir(ctx, mode)
+            with ctx.lock:
+                revs = _list_revisions(base_dir, panel_id, mode)
+            self._send_json(HTTPStatus.OK, {"ok": True, "panel_id": panel_id, "revisions": revs})
+            return
+
         if path.startswith("/pages/"):
-            target, status = _safe_page_path(self.server.context.pages_dir, path)
+            target, status = _safe_page_path(self.server.context.pages_dir, "/pages/", path)
+            if target is None:
+                self._send_json(status, {"ok": False, "error": "Forbidden or page not found"})
+                return
+            self._send_bytes(HTTPStatus.OK, target.read_bytes(), "image/png")
+            return
+
+        if path.startswith("/draft-pages/"):
+            assert self.server.context.draft_pages_dir is not None
+            target, status = _safe_page_path(
+                self.server.context.draft_pages_dir, "/draft-pages/", path
+            )
             if target is None:
                 self._send_json(status, {"ok": False, "error": "Forbidden or page not found"})
                 return
@@ -415,6 +704,18 @@ class ReviewerRequestHandler(BaseHTTPRequestHandler):
             self._handle_reroll()
             return
 
+        if path == "/api/approve":
+            self._handle_approve()
+            return
+
+        if path == "/api/select-revision":
+            self._handle_select_revision()
+            return
+
+        if path == "/api/refine":
+            self._handle_refine()
+            return
+
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
 
     def _handle_save_storyboard(self) -> None:
@@ -423,19 +724,41 @@ class ReviewerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "errors": [err or "Bad request"]})
             return
 
-        errors = validate_storyboard_payload(payload)
+        clean_payload = _strip_transient_storyboard_fields(payload)
+        errors = validate_storyboard_payload(clean_payload)
         if errors:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "errors": errors})
             return
 
         ctx = self.server.context
+        assert ctx.chapter_out_dir is not None
         with ctx.lock:
-            ctx.storyboard_path.parent.mkdir(parents=True, exist_ok=True)
-            ctx.storyboard_path.write_text(
-                json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
-            pages = _compose_pages_locked(ctx, payload, only_missing=False)
+            old_by_num: dict[int, dict[str, Any]] = {}
+            if ctx.storyboard_path.is_file():
+                try:
+                    old_sb = json.loads(ctx.storyboard_path.read_text(encoding="utf-8"))
+                    if isinstance(old_sb, dict):
+                        old_by_num = {
+                            int(p["page_number"]): p
+                            for p in old_sb.get("pages", [])
+                            if isinstance(p, dict) and "page_number" in p
+                        }
+                except (OSError, json.JSONDecodeError, ValueError):
+                    old_by_num = {}
+
+            for new_pg in clean_payload.get("pages", []):
+                if not isinstance(new_pg, dict) or "page_number" not in new_pg:
+                    continue
+                pnum = int(new_pg["page_number"])
+                old_pg = old_by_num.get(pnum)
+                if old_pg is not None:
+                    change_kind = pipeline_core.classify_storyboard_change(old_pg, new_pg)
+                    if change_kind != "none":
+                        pipeline_core.invalidate_approvals(ctx.chapter_out_dir, pnum, change_kind)
+                _sync_page_approval_flags(ctx, new_pg)
+
+            _atomic_write_json(ctx.storyboard_path, clean_payload)
+            pages = _compose_pages_locked(ctx, clean_payload, only_missing=False)
 
         self._send_json(HTTPStatus.OK, {"ok": True, "pages": pages})
 
@@ -469,7 +792,24 @@ class ReviewerRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "seed must be int"})
             return
 
+        has_explicit_mode_or_select = ("mode" in payload) or ("select" in payload)
+        render_mode = str(payload.get("mode", "final"))
+        if render_mode not in VALID_REROLL_MODES:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": f"mode must be one of {sorted(VALID_REROLL_MODES)}"},
+            )
+            return
+        select_flag = payload.get("select", True)
+        if not isinstance(select_flag, bool):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "select must be bool"})
+            return
+
         ctx = self.server.context
+        assert ctx.chapter_out_dir is not None
+        assert ctx.drafts_dir is not None
+        assert ctx.draft_pages_dir is not None
+
         with ctx.lock:
             if not ctx.storyboard_path.is_file():
                 self._send_json(
@@ -497,52 +837,580 @@ class ReviewerRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
-            if "pose_id" in payload:
-                target_panel["pose_id"] = payload["pose_id"]
-            if "prompt_tags" in payload:
-                target_panel["prompt_tags"] = payload["prompt_tags"]
+            pnum = int(target_page["page_number"])
+            if render_mode == "refine":
+                ok_b, reason_b = pipeline_core.check_gate_b(ctx.chapter_out_dir, pnum, target_page)
+                if not ok_b:
+                    self._send_json(
+                        HTTPStatus.CONFLICT,
+                        {"ok": False, "error": f"Refine blocked at Gate B: {reason_b}"},
+                    )
+                    return
 
+            candidate_pose = (
+                payload["pose_id"] if "pose_id" in payload else target_panel.get("pose_id")
+            )
+            candidate_tags = (
+                payload["prompt_tags"]
+                if "prompt_tags" in payload
+                else target_panel.get("prompt_tags")
+            )
             chosen_seed = (
                 int(payload["seed"])
                 if payload.get("seed") is not None
                 else _next_seed(target_panel.get("seed"))
             )
-            target_panel["seed"] = chosen_seed
 
-            ctx.storyboard_path.write_text(
-                json.dumps(sb, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            staged_sb = copy.deepcopy(sb)
+            staged_panel: dict[str, Any] | None = None
+            for pg in staged_sb.get("pages", []):
+                for pan in pg.get("panels", []):
+                    if pan.get("panel_id") == panel_id:
+                        if candidate_pose is not None:
+                            pan["pose_id"] = candidate_pose
+                        if candidate_tags is not None:
+                            pan["prompt_tags"] = candidate_tags
+                        pan["seed"] = chosen_seed
+                        staged_panel = pan
+                        break
+                if staged_panel is not None:
+                    break
+
+            target_base_dir = _mode_base_dir(ctx, render_mode)
+            target_base_dir.mkdir(parents=True, exist_ok=True)
+            _snapshot_active_if_untracked(target_base_dir, panel_id, target_panel, render_mode)
 
             is_live = bool(ctx.comfy_server) and not ctx.mock
+            png_bytes: bytes | None = None
             if is_live:
                 assert ctx.comfy_server is not None
-                try:
-                    comfy_client.render_storyboard(
-                        storyboard_path=ctx.storyboard_path,
-                        server_url=ctx.comfy_server,
-                        registry_path=ctx.registry_path,
-                        workspace_dir=ctx.workspace_dir,
-                        out_dir=ctx.panels_dir,
-                        panel_id_filter=panel_id,
-                        seed_override=chosen_seed,
+                with tempfile.TemporaryDirectory(prefix="mf_reroll_") as tmp_dir_str:
+                    tmp_dir = Path(tmp_dir_str)
+                    staged_sb_path = tmp_dir / "storyboard.json"
+                    staging_out_dir = tmp_dir / "out"
+                    staging_out_dir.mkdir(parents=True, exist_ok=True)
+                    _atomic_write_json(staged_sb_path, staged_sb)
+                    try:
+                        comfy_client.render_storyboard(
+                            storyboard_path=staged_sb_path,
+                            server_url=ctx.comfy_server,
+                            registry_path=ctx.registry_path,
+                            workspace_dir=ctx.workspace_dir,
+                            out_dir=staging_out_dir,
+                            panel_id_filter=panel_id,
+                            seed_override=chosen_seed,
+                            mode=render_mode,
+                            drafts_dir=staging_out_dir
+                            if render_mode == "draft"
+                            else ctx.drafts_dir,
+                        )
+                    except Exception as exc:
+                        self._send_json(
+                            HTTPStatus.BAD_GATEWAY,
+                            {"ok": False, "error": f"ComfyUI reroll failed: {exc}"},
+                        )
+                        return
+
+                    staged_png = staging_out_dir / f"{panel_id}.png"
+                    if not staged_png.is_file():
+                        self._send_json(
+                            HTTPStatus.BAD_GATEWAY,
+                            {"ok": False, "error": "ComfyUI reroll produced no output PNG"},
+                        )
+                        return
+                    try:
+                        png_bytes = staged_png.read_bytes()
+                        with Image.open(io.BytesIO(png_bytes)) as img:
+                            img.verify()
+                    except Exception as exc:
+                        self._send_json(
+                            HTTPStatus.BAD_GATEWAY,
+                            {"ok": False, "error": f"ComfyUI reroll produced invalid PNG: {exc}"},
+                        )
+                        return
+                conn_mode = "live"
+            else:
+                conn_mode = "mock"
+                if staged_panel is not None and has_explicit_mode_or_select:
+                    mock_img = manga_compositor.draw_mock_panel(staged_panel, 320, 320)
+                    buf = io.BytesIO()
+                    mock_img.save(buf, format="PNG")
+                    png_bytes = buf.getvalue()
+
+            rev_num: int | None = None
+            rev_path: Path | None = None
+            if png_bytes is not None:
+                rev_num, rev_path, _ = _save_revision(
+                    target_base_dir,
+                    panel_id,
+                    png_bytes,
+                    mode=render_mode,
+                    seed=chosen_seed,
+                    pose_id=candidate_pose,
+                    prompt_tags=candidate_tags,
+                )
+
+            if select_flag:
+                if png_bytes is not None:
+                    _atomic_write_bytes(target_base_dir / f"{panel_id}.png", png_bytes)
+
+                old_page = copy.deepcopy(target_page)
+                if candidate_pose is not None:
+                    target_panel["pose_id"] = candidate_pose
+                if candidate_tags is not None:
+                    target_panel["prompt_tags"] = candidate_tags
+                target_panel["seed"] = chosen_seed
+
+                change_kind = pipeline_core.classify_storyboard_change(old_page, target_page)
+                if change_kind != "none":
+                    pipeline_core.invalidate_approvals(ctx.chapter_out_dir, pnum, change_kind)
+                elif is_live:
+                    pipeline_core.invalidate_approvals(ctx.chapter_out_dir, pnum, "dialogue_only")
+                _sync_page_approval_flags(ctx, target_page)
+                _atomic_write_json(ctx.storyboard_path, sb)
+
+                if render_mode == "draft":
+                    if ctx.mock or _all_page_panels_exist(target_page, ctx.drafts_dir):
+                        ctx.draft_pages_dir.mkdir(parents=True, exist_ok=True)
+                        draft_page_out = ctx.draft_pages_dir / _page_filename(pnum)
+                        manga_compositor.compose_page(
+                            target_page, ctx.drafts_dir, draft_page_out, mock=ctx.mock
+                        )
+                elif ctx.mock or _all_page_panels_exist(target_page, ctx.panels_dir):
+                    out_path = ctx.pages_dir / _page_filename(pnum)
+                    manga_compositor.compose_page(
+                        target_page, ctx.panels_dir, out_path, mock=ctx.mock
                     )
-                except Exception as exc:
+
+        if not has_explicit_mode_or_select:
+            self._send_json(
+                HTTPStatus.OK,
+                {"ok": True, "panel_id": panel_id, "seed": chosen_seed, "mode": conn_mode},
+            )
+            return
+
+        rel_source = None
+        if rev_path is not None:
+            rel_source = (
+                str(rev_path.relative_to(ctx.chapter_out_dir))
+                if rev_path.is_relative_to(ctx.chapter_out_dir)
+                else str(rev_path)
+            )
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "panel_id": panel_id,
+                "seed": chosen_seed,
+                "mode": conn_mode,
+                "render_mode": render_mode,
+                "revision": rev_num,
+                "selected": select_flag,
+                "source_png": rel_source,
+            },
+        )
+
+    def _handle_approve(self) -> None:
+        payload, err = self._read_json_body()
+        if payload is None:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "Bad request"})
+            return
+
+        raw_gate = str(payload.get("gate", "")).strip().lower()
+        if raw_gate in {"nemu", "a", "gate_a"}:
+            gate = "nemu"
+        elif raw_gate in {"draft", "b", "gate_b", "page"}:
+            gate = "draft"
+        else:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "gate must be 'nemu' (Gate A) or 'draft' (Gate B)"},
+            )
+            return
+
+        ctx = self.server.context
+        assert ctx.chapter_out_dir is not None
+        assert ctx.drafts_dir is not None
+        assert ctx.draft_pages_dir is not None
+
+        with ctx.lock:
+            if not ctx.storyboard_path.is_file():
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": f"Storyboard not found: {ctx.storyboard_path}"},
+                )
+                return
+
+            sb = json.loads(ctx.storyboard_path.read_text(encoding="utf-8"))
+            pages = [p for p in sb.get("pages", []) if isinstance(p, dict)]
+            if not pages:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Storyboard has no pages"}
+                )
+                return
+
+            req_page_num = payload.get("page_number")
+            if req_page_num is None:
+                target_page = pages[0]
+            else:
+                if not _is_strict_int(req_page_num):
                     self._send_json(
-                        HTTPStatus.BAD_GATEWAY,
-                        {"ok": False, "error": f"ComfyUI reroll failed: {exc}"},
+                        HTTPStatus.BAD_REQUEST,
+                        {"ok": False, "error": "page_number must be an integer"},
                     )
                     return
-                mode = "live"
-            else:
-                mode = "mock"
+                matched = [p for p in pages if int(p["page_number"]) == int(req_page_num)]
+                if not matched:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND,
+                        {"ok": False, "error": f"Page {req_page_num} not found"},
+                    )
+                    return
+                target_page = matched[0]
 
-            out_path = ctx.pages_dir / _page_filename(int(target_page["page_number"]))
-            manga_compositor.compose_page(target_page, ctx.panels_dir, out_path, mock=ctx.mock)
+            pnum = int(target_page["page_number"])
+            approved_by = str(payload.get("approved_by", "user"))
+            notes = str(payload.get("notes", ""))
+
+            if gate == "nemu":
+                rec = pipeline_core.approve_gate_a(
+                    ctx.chapter_out_dir,
+                    pnum,
+                    target_page,
+                    chapter_id=str(sb.get("chapter_id", "")),
+                    approved_by=approved_by,
+                    notes=notes,
+                )
+                target_page["nemu_approval"] = True
+                _atomic_write_json(ctx.storyboard_path, sb)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "gate": "nemu",
+                        "page_number": pnum,
+                        "nemu_sha256": rec["nemu_approval"]["nemu_sha256"],
+                        "approval": rec,
+                    },
+                )
+                return
+
+            ok_a, reason_a = pipeline_core.check_gate_a(ctx.chapter_out_dir, pnum, target_page)
+            if not ok_a:
+                self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": reason_a})
+                return
+
+            raw_sources = payload.get("approved_sources")
+            approved_sources: dict[str, str | Path | dict[str, Any]] = {}
+            if isinstance(raw_sources, dict):
+                for key, val in raw_sources.items():
+                    approved_sources[str(key)] = val
+            else:
+                for panel in target_page.get("panels", []):
+                    if not isinstance(panel, dict) or not panel.get("panel_id"):
+                        continue
+                    pid = str(panel["panel_id"])
+                    draft_png = ctx.drafts_dir / f"{pid}.png"
+                    if draft_png.is_relative_to(ctx.chapter_out_dir):
+                        approved_sources[pid] = str(draft_png.relative_to(ctx.chapter_out_dir))
+                    else:
+                        approved_sources[pid] = str(draft_png)
+
+            composed_draft = ctx.draft_pages_dir / _page_filename(pnum)
+            try:
+                rec = pipeline_core.approve_gate_b(
+                    ctx.chapter_out_dir,
+                    pnum,
+                    target_page,
+                    approved_sources,
+                    approved_by=approved_by,
+                    composed_draft_path=composed_draft if composed_draft.is_file() else None,
+                    notes=notes,
+                )
+            except (FileNotFoundError, ValueError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                return
+
+            target_page["draft_approval"] = True
+            target_page["page_approval"] = True
+            _atomic_write_json(ctx.storyboard_path, sb)
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "gate": "draft",
+                    "page_number": pnum,
+                    "layout_sha256": rec["approved_layout_hash"],
+                    "approval": rec,
+                },
+            )
+
+    def _handle_select_revision(self) -> None:
+        payload, err = self._read_json_body()
+        if payload is None:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "Bad request"})
+            return
+
+        panel_id = payload.get("panel_id")
+        revision = payload.get("revision")
+        if not isinstance(panel_id, str) or not panel_id.strip():
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "panel_id must be a non-empty string"},
+            )
+            return
+        if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "revision must be a positive integer"},
+            )
+            return
+
+        target_mode = str(payload.get("mode", "draft"))
+        if target_mode not in VALID_REROLL_MODES:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": f"mode must be one of {sorted(VALID_REROLL_MODES)}"},
+            )
+            return
+
+        ctx = self.server.context
+        assert ctx.chapter_out_dir is not None
+        assert ctx.drafts_dir is not None
+        assert ctx.draft_pages_dir is not None
+
+        with ctx.lock:
+            if not ctx.storyboard_path.is_file():
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": f"Storyboard not found: {ctx.storyboard_path}"},
+                )
+                return
+
+            sb = json.loads(ctx.storyboard_path.read_text(encoding="utf-8"))
+            target_page: dict[str, Any] | None = None
+            target_panel: dict[str, Any] | None = None
+            for page in sb.get("pages", []):
+                for panel in page.get("panels", []):
+                    if panel.get("panel_id") == panel_id:
+                        target_page = page
+                        target_panel = panel
+                        break
+                if target_panel is not None:
+                    break
+
+            if target_page is None or target_panel is None:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": f"Panel {panel_id!r} not found"},
+                )
+                return
+
+            base_dir = _mode_base_dir(ctx, target_mode)
+            rev_num = revision
+            rev_path = base_dir / panel_id / f"r{rev_num:02d}.png"
+            if not rev_path.is_file():
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": f"Revision r{rev_num:02d} not found for {panel_id}"},
+                )
+                return
+
+            png_bytes = rev_path.read_bytes()
+            _atomic_write_bytes(base_dir / f"{panel_id}.png", png_bytes)
+
+            old_page = copy.deepcopy(target_page)
+            meta_path = base_dir / panel_id / f"r{rev_num:02d}.json"
+            if meta_path.is_file():
+                try:
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    if isinstance(meta, dict):
+                        if meta.get("seed") is not None:
+                            target_panel["seed"] = int(meta["seed"])
+                        if meta.get("pose_id") is not None:
+                            target_panel["pose_id"] = str(meta["pose_id"])
+                        if meta.get("prompt_tags") is not None:
+                            target_panel["prompt_tags"] = str(meta["prompt_tags"])
+                except (OSError, json.JSONDecodeError, ValueError):
+                    pass
+
+            pnum = int(target_page["page_number"])
+            change_kind = pipeline_core.classify_storyboard_change(old_page, target_page)
+            if change_kind != "none":
+                pipeline_core.invalidate_approvals(ctx.chapter_out_dir, pnum, change_kind)
+            else:
+                pipeline_core.invalidate_approvals(ctx.chapter_out_dir, pnum, "dialogue_only")
+            _sync_page_approval_flags(ctx, target_page)
+            _atomic_write_json(ctx.storyboard_path, sb)
+
+            if target_mode == "draft":
+                if ctx.mock or _all_page_panels_exist(target_page, ctx.drafts_dir):
+                    ctx.draft_pages_dir.mkdir(parents=True, exist_ok=True)
+                    manga_compositor.compose_page(
+                        target_page,
+                        ctx.drafts_dir,
+                        ctx.draft_pages_dir / _page_filename(pnum),
+                        mock=ctx.mock,
+                    )
+            elif ctx.mock or _all_page_panels_exist(target_page, ctx.panels_dir):
+                manga_compositor.compose_page(
+                    target_page,
+                    ctx.panels_dir,
+                    ctx.pages_dir / _page_filename(pnum),
+                    mock=ctx.mock,
+                )
+
+            source_sha = pipeline_core.sha256_bytes(png_bytes)
 
         self._send_json(
             HTTPStatus.OK,
-            {"ok": True, "panel_id": panel_id, "seed": chosen_seed, "mode": mode},
+            {
+                "ok": True,
+                "panel_id": panel_id,
+                "revision": rev_num,
+                "mode": target_mode,
+                "source_sha256": source_sha,
+            },
+        )
+
+    def _handle_refine(self) -> None:
+        payload, err = self._read_json_body()
+        if payload is None:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "Bad request"})
+            return
+
+        panel_id = payload.get("panel_id")
+        if panel_id is not None and (not isinstance(panel_id, str) or not panel_id.strip()):
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "panel_id must be a non-empty string"},
+            )
+            return
+
+        ctx = self.server.context
+        assert ctx.chapter_out_dir is not None
+        assert ctx.drafts_dir is not None
+
+        with ctx.lock:
+            if not ctx.storyboard_path.is_file():
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": f"Storyboard not found: {ctx.storyboard_path}"},
+                )
+                return
+
+            sb = json.loads(ctx.storyboard_path.read_text(encoding="utf-8"))
+            pages = [p for p in sb.get("pages", []) if isinstance(p, dict)]
+            if not pages:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Storyboard has no pages"}
+                )
+                return
+
+            req_page_num = payload.get("page_number")
+            if req_page_num is None:
+                target_page = pages[0]
+            else:
+                if not _is_strict_int(req_page_num):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"ok": False, "error": "page_number must be an integer"},
+                    )
+                    return
+                matched = [p for p in pages if int(p["page_number"]) == int(req_page_num)]
+                if not matched:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND,
+                        {"ok": False, "error": f"Page {req_page_num} not found"},
+                    )
+                    return
+                target_page = matched[0]
+
+            pnum = int(target_page["page_number"])
+            ok_b, reason_b = pipeline_core.check_gate_b(ctx.chapter_out_dir, pnum, target_page)
+            if not ok_b:
+                self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": reason_b})
+                return
+
+            rec = pipeline_core.load_page_approval(ctx.chapter_out_dir, pnum)
+            b_rec = rec.get("page_approval") or rec.get("draft_approval") or {}
+            sources = b_rec.get("approved_sources") if isinstance(b_rec, dict) else {}
+            if not isinstance(sources, dict):
+                self._send_json(
+                    HTTPStatus.CONFLICT,
+                    {"ok": False, "error": "Gate B invalid: missing approved_sources"},
+                )
+                return
+
+            for panel in target_page.get("panels", []):
+                if not isinstance(panel, dict):
+                    continue
+                pid = str(panel["panel_id"])
+                if panel_id is not None and pid != panel_id:
+                    continue
+                entry = sources.get(pid)
+                active_draft = ctx.drafts_dir / f"{pid}.png"
+                if (
+                    not isinstance(entry, dict)
+                    or not active_draft.is_file()
+                    or pipeline_core.sha256_file(active_draft) != entry.get("source_sha256")
+                ):
+                    self._send_json(
+                        HTTPStatus.CONFLICT,
+                        {
+                            "ok": False,
+                            "error": f"Active draft for {pid} missing or modified since Gate B",
+                        },
+                    )
+                    return
+
+            if ctx.mock:
+                out_path = ctx.pages_dir / _page_filename(pnum)
+                manga_compositor.compose_page(target_page, ctx.panels_dir, out_path, mock=True)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "page_number": pnum, "mode": "mock", "rendered": []},
+                )
+                return
+
+            if not ctx.comfy_server:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "No ComfyUI server configured for refine"},
+                )
+                return
+
+            try:
+                rendered = comfy_client.render_storyboard(
+                    storyboard_path=ctx.storyboard_path,
+                    server_url=ctx.comfy_server,
+                    registry_path=ctx.registry_path,
+                    workspace_dir=ctx.workspace_dir,
+                    out_dir=ctx.panels_dir,
+                    panel_id_filter=panel_id,
+                    page_filter=pnum,
+                    mode="refine",
+                    drafts_dir=ctx.drafts_dir,
+                )
+            except Exception as exc:
+                self._send_json(
+                    HTTPStatus.BAD_GATEWAY,
+                    {"ok": False, "error": f"ComfyUI refine failed: {exc}"},
+                )
+                return
+
+            if _all_page_panels_exist(target_page, ctx.panels_dir):
+                out_path = ctx.pages_dir / _page_filename(pnum)
+                manga_compositor.compose_page(target_page, ctx.panels_dir, out_path, mock=False)
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "page_number": pnum,
+                "mode": "live",
+                "rendered": [p.name for p in rendered],
+            },
         )
 
 
@@ -556,6 +1424,9 @@ def create_server(
     comfy_server: str | None = None,
     registry_path: Path | str | None = None,
     workspace_dir: Path | str | None = None,
+    drafts_dir: Path | str | None = None,
+    draft_pages_dir: Path | str | None = None,
+    chapter_out_dir: Path | str | None = None,
 ) -> ThreadingHTTPServer:
     """Create a loopback-bound ThreadingHTTPServer for MangaForge Web Reviewer."""
     validated_host = validate_loopback_host(host)
@@ -563,6 +1434,7 @@ def create_server(
     p_dir = Path(panels_dir)
     pg_dir = Path(pages_dir)
     pg_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = Path(chapter_out_dir) if chapter_out_dir is not None else sb_path.parent
 
     ctx = ReviewerContext(
         storyboard_path=sb_path,
@@ -574,6 +1446,11 @@ def create_server(
         else None,
         registry_path=Path(registry_path) if registry_path is not None else None,
         workspace_dir=Path(workspace_dir).resolve() if workspace_dir is not None else Path.cwd(),
+        drafts_dir=Path(drafts_dir) if drafts_dir is not None else out_dir / "drafts",
+        draft_pages_dir=Path(draft_pages_dir)
+        if draft_pages_dir is not None
+        else out_dir / "draft_pages",
+        chapter_out_dir=out_dir,
     )
 
     if sb_path.is_file():

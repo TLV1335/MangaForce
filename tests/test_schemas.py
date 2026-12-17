@@ -26,6 +26,117 @@ def _is_strict_int(value: Any) -> bool:
     return not isinstance(value, bool) and isinstance(value, int)
 
 
+def _is_str_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_norm_box(value: Any) -> bool:
+    return isinstance(value, list) and len(value) == 4 and all(_is_norm_number(v) for v in value)
+
+
+def _validate_crop_anchor(anchor: Any, prefix: str) -> list[str]:
+    if isinstance(anchor, list):
+        if len(anchor) != 2 or not all(_is_norm_number(v) for v in anchor):
+            return [f"{prefix}.crop_anchor: must be [x, y] in 0.0..1.0"]
+        return []
+    if isinstance(anchor, dict):
+        if not _is_norm_number(anchor.get("x")) or not _is_norm_number(anchor.get("y")):
+            return [f"{prefix}.crop_anchor: object must have numeric x, y in 0.0..1.0"]
+        return []
+    return [f"{prefix}.crop_anchor: must be [x, y] or {{x, y}}"]
+
+
+def _validate_anchor_boxes(boxes: Any, prefix: str) -> list[str]:
+    if not isinstance(boxes, list):
+        return [f"{prefix}.anchor_boxes: must be an array"]
+    errors: list[str] = []
+    for idx, item in enumerate(boxes):
+        item_prefix = f"{prefix}.anchor_boxes[{idx}]"
+        if isinstance(item, list):
+            if not _is_norm_box(item):
+                errors.append(f"{item_prefix}: must be 4 numbers in 0.0..1.0")
+        elif isinstance(item, dict):
+            if "box" not in item or not _is_norm_box(item["box"]):
+                errors.append(f"{item_prefix}.box: must be 4 numbers in 0.0..1.0")
+            if "label" in item and not isinstance(item["label"], str):
+                errors.append(f"{item_prefix}.label: must be a string")
+            if item.get("purpose", "content") not in {"content", "dialogue", "whitespace"}:
+                errors.append(f"{item_prefix}.purpose: invalid value")
+        else:
+            errors.append(f"{item_prefix}: must be a [x, y, w, h] array or {{box, label}} object")
+    return errors
+
+
+def _validate_structured_panel_intent(panel: dict[str, Any], prefix: str) -> list[str]:
+    errors: list[str] = []
+    for str_field in ("beat_id", "source_ref", "scene_id", "camera", "pose_id", "sfx"):
+        if str_field in panel and not isinstance(panel[str_field], str):
+            errors.append(f"{prefix}.{str_field}: must be a string")
+    if "speedlines" in panel and not isinstance(panel["speedlines"], bool):
+        errors.append(f"{prefix}.speedlines: must be a boolean")
+    if "face_expected" in panel and not isinstance(panel["face_expected"], bool):
+        errors.append(f"{prefix}.face_expected: must be a boolean")
+    if "continuity_from" in panel:
+        cont = panel["continuity_from"]
+        if cont is not None and not isinstance(cont, str):
+            errors.append(f"{prefix}.continuity_from: must be a string or null")
+    if "must_show" in panel and not _is_str_list(panel["must_show"]):
+        errors.append(f"{prefix}.must_show: must be an array of strings")
+
+    for field, keys in (
+        ("state", {"outfit", "pose", "position"}),
+        ("acting", {"gaze_target", "eyes", "eyebrows", "mouth", "head", "shoulders", "expression"}),
+    ):
+        if field not in panel:
+            continue
+        value = panel[field]
+        if not isinstance(value, dict):
+            errors.append(f"{prefix}.{field}: must be an object")
+        else:
+            if not value:
+                errors.append(f"{prefix}.{field}: must not be empty")
+            for key, item in value.items():
+                if key not in keys:
+                    errors.append(f"{prefix}.{field}.{key}: unknown property")
+                elif not isinstance(item, str) or not item.strip():
+                    errors.append(f"{prefix}.{field}.{key}: must be a non-empty string")
+
+    if "action" in panel:
+        action = panel["action"]
+        if not isinstance(action, dict):
+            errors.append(f"{prefix}.action: must be an object")
+        else:
+            for key in ("actor", "verb", "object"):
+                if key in action and not isinstance(action[key], str):
+                    errors.append(f"{prefix}.action.{key}: must be a string")
+
+    if "composition" in panel:
+        comp = panel["composition"]
+        if not isinstance(comp, dict):
+            errors.append(f"{prefix}.composition: must be an object")
+        else:
+            for key in ("shot", "hand_side", "sfx_zone"):
+                if key in comp and not isinstance(comp[key], str):
+                    errors.append(f"{prefix}.composition.{key}: must be a string")
+
+    if "environment" in panel:
+        env = panel["environment"]
+        if not isinstance(env, dict):
+            errors.append(f"{prefix}.environment: must be an object")
+        else:
+            for key in ("place", "light"):
+                if key in env and not isinstance(env[key], str):
+                    errors.append(f"{prefix}.environment.{key}: must be a string")
+            if "fixed_landmarks" in env and not _is_str_list(env["fixed_landmarks"]):
+                errors.append(f"{prefix}.environment.fixed_landmarks: must be an array of strings")
+
+    if "crop_anchor" in panel:
+        errors.extend(_validate_crop_anchor(panel["crop_anchor"], prefix))
+    if "anchor_boxes" in panel:
+        errors.extend(_validate_anchor_boxes(panel["anchor_boxes"], prefix))
+    return errors
+
+
 def _validate_bubble(
     bubble: Any,
     bubble_schema: dict[str, Any],
@@ -162,6 +273,22 @@ def _validate_panel(
             for idx, region in enumerate(regions):
                 errors.extend(_validate_region(region, region_schema, f"{prefix}.regions[{idx}]"))
 
+    errors.extend(_validate_structured_panel_intent(panel, prefix))
+    return errors
+
+
+def _validate_page_intent(page: dict[str, Any], prefix: str) -> list[str]:
+    errors: list[str] = []
+    for str_field in ("beat_id", "source_ref", "scene_id"):
+        if str_field in page and not isinstance(page[str_field], str):
+            errors.append(f"{prefix}.{str_field}: must be a string")
+    if "adaptation_choices" in page and not _is_str_list(page["adaptation_choices"]):
+        errors.append(f"{prefix}.adaptation_choices: must be an array of strings")
+    for gate_field in ("nemu_approval", "draft_approval", "page_approval"):
+        if gate_field in page:
+            val = page[gate_field]
+            if val is not None and not isinstance(val, bool):
+                errors.append(f"{prefix}.{gate_field}: must be a boolean or null")
     return errors
 
 
@@ -206,6 +333,7 @@ def validate_storyboard(data: Any, schema: dict[str, Any]) -> list[str]:
                     errors.append(f"{p_prefix}.page_number: must be an integer")
                 if "layout" in page and page["layout"] not in page_props["layout"]["enum"]:
                     errors.append(f"{p_prefix}.layout: invalid value {page['layout']!r}")
+                errors.extend(_validate_page_intent(page, p_prefix))
                 if "panels" in page:
                     if not isinstance(page["panels"], list):
                         errors.append(f"{p_prefix}.panels: must be an array")
@@ -213,6 +341,60 @@ def validate_storyboard(data: Any, schema: dict[str, Any]) -> list[str]:
                         for pan_idx, panel in enumerate(page["panels"]):
                             pan_prefix = f"{p_prefix}.panels[{pan_idx}]"
                             errors.extend(_validate_panel(panel, panel_schema, pan_prefix))
+    return errors
+
+
+def validate_reading_order(page: dict[str, Any], reading_order: str = "rtl") -> list[str]:
+    """Verify panel bounds, non-overlap, and RTL/LTR reading order on a page."""
+    if reading_order not in ("rtl", "ltr"):
+        return [f"invalid reading_order {reading_order!r}"]
+
+    panels = page.get("panels")
+    if not isinstance(panels, list):
+        return ["page.panels must be an array"]
+
+    eps = 1e-6
+    errors: list[str] = []
+    parsed: list[tuple[str, float, float, float, float]] = []
+
+    for idx, panel in enumerate(panels):
+        pid = str(panel.get("panel_id", f"panels[{idx}]"))
+        box = panel.get("box")
+        if not _is_norm_box(box):
+            errors.append(f"{pid}: invalid box {box!r}")
+            continue
+        x, y, w, h = (float(v) for v in box)
+        if w <= eps or h <= eps:
+            errors.append(f"{pid}: box width/height must be positive")
+        if x + w > 1.0 + eps or y + h > 1.0 + eps:
+            errors.append(f"{pid}: box overflows page bounds ({x + w:.3f}, {y + h:.3f})")
+        parsed.append((pid, x, y, w, h))
+
+    for i in range(len(parsed)):
+        pid_a, ax, ay, aw, ah = parsed[i]
+        for j in range(i + 1, len(parsed)):
+            pid_b, bx, by, bw, bh = parsed[j]
+            ix = min(ax + aw, bx + bw) - max(ax, bx)
+            iy = min(ay + ah, by + bh) - max(ay, by)
+            if ix > eps and iy > eps:
+                errors.append(f"{pid_a} and {pid_b}: overlapping panel boxes")
+
+    for i in range(len(parsed) - 1):
+        pid_a, ax, ay, aw, ah = parsed[i]
+        pid_b, bx, by, bw, bh = parsed[i + 1]
+        v_overlap = min(ay + ah, by + bh) - max(ay, by)
+        if v_overlap > eps:
+            if reading_order == "rtl" and ax + aw <= bx + eps:
+                errors.append(
+                    f"{pid_a} -> {pid_b}: RTL violation (top-right must precede top-left)"
+                )
+            elif reading_order == "ltr" and bx + bw <= ax + eps:
+                errors.append(
+                    f"{pid_a} -> {pid_b}: LTR violation (top-left must precede top-right)"
+                )
+        elif by + bh <= ay + eps:
+            errors.append(f"{pid_a} -> {pid_b}: vertical violation (top must precede bottom)")
+
     return errors
 
 
@@ -287,10 +469,59 @@ def test_storyboard_schema_structure() -> None:
         "diagonal_action",
         "custom",
     }
+    for page_opt in (
+        "beat_id",
+        "source_ref",
+        "scene_id",
+        "adaptation_choices",
+        "nemu_approval",
+        "draft_approval",
+        "page_approval",
+    ):
+        assert page_opt in page_props
+    for gate_field in ("nemu_approval", "draft_approval", "page_approval"):
+        assert page_props[gate_field]["type"] == ["boolean", "null"]
 
     panel_schema = page_props["panels"]["items"]
     assert set(panel_schema["required"]) == {"panel_id", "box", "prompt_tags", "characters"}
     panel_props = panel_schema["properties"]
+    for panel_opt in (
+        "beat_id",
+        "source_ref",
+        "scene_id",
+        "action",
+        "state",
+        "acting",
+        "composition",
+        "environment",
+        "must_show",
+        "face_expected",
+        "continuity_from",
+        "crop_anchor",
+        "anchor_boxes",
+        "regions",
+    ):
+        assert panel_opt in panel_props
+    assert panel_props["must_show"]["type"] == "array"
+    assert panel_props["face_expected"]["type"] == "boolean"
+    assert panel_props["continuity_from"]["type"] == ["string", "null"]
+    assert panel_props["anchor_boxes"]["type"] == "array"
+    for field, expected in (
+        ("state", {"outfit", "pose", "position"}),
+        ("acting", {"gaze_target", "eyes", "eyebrows", "mouth", "head", "shoulders", "expression"}),
+    ):
+        field_schema = panel_props[field]
+        assert field_schema["type"] == "object"
+        assert field_schema["minProperties"] == 1
+        assert field_schema["additionalProperties"] is False
+        assert set(field_schema["properties"]) == expected
+        assert all(
+            prop["type"] == "string" and prop["minLength"] == 1 and prop["pattern"] == r"\S"
+            for prop in field_schema["properties"].values()
+        )
+    anchor_object = panel_props["anchor_boxes"]["items"]["oneOf"][1]["properties"]
+    assert anchor_object["purpose"]["enum"] == ["content", "dialogue", "whitespace"]
+    assert anchor_object["purpose"]["default"] == "content"
     assert panel_props["content_rating"]["enum"] == ["sfw", "nsfw"]
     assert panel_props["box"]["minItems"] == 4
     assert panel_props["box"]["maxItems"] == 4
@@ -565,3 +796,318 @@ def test_character_registry_valid_and_invalid_cases() -> None:
     assert any("valid_oc.kind" in e for e in errors)
     assert any("valid_oc.ref_image" in e for e in errors)
     assert any("unexpected property" in e for e in errors)
+
+
+def test_t02_structured_intent_fields_valid_and_invalid() -> None:
+    """T02: Validate structured page/panel intent fields and reject invalid types."""
+    schema = _load_json(STORYBOARD_SCHEMA_PATH)
+    valid_payload = {
+        "chapter_id": "chuong_1",
+        "reading_order": "rtl",
+        "content_rating": "sfw",
+        "pages": [
+            {
+                "page_number": 1,
+                "layout": "custom",
+                "beat_id": "opening_isekai_trigger",
+                "source_ref": "chuong_1/D1-D5",
+                "scene_id": "room_01",
+                "adaptation_choices": ["computer_mouse", "silent_transition_panel"],
+                "nemu_approval": True,
+                "draft_approval": None,
+                "page_approval": False,
+                "panels": [
+                    {
+                        "panel_id": "p01_01",
+                        "beat_id": "establish_room",
+                        "source_ref": "chuong_1/D1",
+                        "scene_id": "room_01",
+                        "box": [0.0, 0.0, 1.0, 0.25],
+                        "camera": "wide_establishing",
+                        "characters": ["ho_anh_hieu"],
+                        "action": {
+                            "actor": "ho_anh_hieu",
+                            "verb": "read",
+                            "object": "manga_monitor",
+                        },
+                        "composition": {
+                            "shot": "wide_establishing",
+                            "hand_side": "right",
+                            "sfx_zone": "top_left",
+                        },
+                        "environment": {
+                            "place": "small_room",
+                            "fixed_landmarks": ["desk_edge", "window"],
+                            "light": "monitor",
+                        },
+                        "must_show": ["monitor", "desk_edge"],
+                        "face_expected": True,
+                        "continuity_from": None,
+                        "crop_anchor": [0.5, 0.45],
+                        "anchor_boxes": [[0.1, 0.2, 0.3, 0.5]],
+                        "prompt_tags": (
+                            "monochrome, greyscale, manga, screentone, clean lineart, "
+                            "small_room, desk_edge, boy sitting before glowing monitor"
+                        ),
+                    },
+                    {
+                        "panel_id": "p01_02",
+                        "beat_id": "activate_interface",
+                        "source_ref": "chuong_1/D2",
+                        "scene_id": "room_01",
+                        "box": [0.58, 0.27, 0.42, 0.22],
+                        "camera": "close_up",
+                        "characters": ["ho_anh_hieu"],
+                        "action": {
+                            "actor": "ho_anh_hieu",
+                            "verb": "click",
+                            "object": "computer_mouse",
+                        },
+                        "composition": {
+                            "shot": "hand_closeup",
+                            "hand_side": "right",
+                            "sfx_zone": "top_left",
+                        },
+                        "environment": {
+                            "place": "small_room",
+                            "fixed_landmarks": ["desk_edge"],
+                            "light": "monitor",
+                        },
+                        "must_show": ["finger_pressing_mouse_button", "desk_edge"],
+                        "state": {"outfit": "casual shirt", "position": "right of monitor"},
+                        "acting": {"gaze_target": "mouse", "mouth": "asymmetric smirk"},
+                        "face_expected": False,
+                        "continuity_from": "p01_01",
+                        "crop_anchor": {"x": 0.6, "y": 0.5},
+                        "anchor_boxes": [
+                            {"label": "mouse", "box": [0.4, 0.4, 0.3, 0.3], "purpose": "content"}
+                        ],
+                        "regions": [
+                            {
+                                "area": [0.0, 0.0, 1.0, 1.0],
+                                "characters": ["ho_anh_hieu"],
+                                "prompt_tags": "hand pressing computer_mouse, desk_edge",
+                                "strength": 1.0,
+                            }
+                        ],
+                        "prompt_tags": (
+                            "monochrome, greyscale, manga, screentone, clean lineart, "
+                            "small_room, hand_closeup pressing computer_mouse on desk_edge"
+                        ),
+                    },
+                ],
+            }
+        ],
+    }
+    assert validate_storyboard(valid_payload, schema) == []
+
+    invalid_payload = {
+        "chapter_id": "chuong_1_bad",
+        "reading_order": "rtl",
+        "pages": [
+            {
+                "page_number": 1,
+                "layout": "custom",
+                "beat_id": 101,
+                "source_ref": ["D1"],
+                "scene_id": False,
+                "adaptation_choices": "computer_mouse",
+                "nemu_approval": "approved",
+                "draft_approval": 1,
+                "page_approval": {},
+                "panels": [
+                    {
+                        "panel_id": "p01_01",
+                        "beat_id": 202,
+                        "source_ref": True,
+                        "scene_id": 99,
+                        "box": [0.0, 0.0, 1.0, 0.5],
+                        "characters": ["ho_anh_hieu"],
+                        "action": {"actor": 123, "verb": ["click"], "object": False},
+                        "composition": "wide",
+                        "environment": {"place": 5, "fixed_landmarks": "desk_edge", "light": 9},
+                        "must_show": [42],
+                        "face_expected": "no",
+                        "continuity_from": 123,
+                        "crop_anchor": [1.5, 0.5],
+                        "anchor_boxes": [{"label": 7, "box": [0.1, 0.2, 1.5]}],
+                        "prompt_tags": "monochrome, manga, room, sitting",
+                    }
+                ],
+            }
+        ],
+    }
+    errors = validate_storyboard(invalid_payload, schema)
+    for expected_substr in (
+        "pages[0].beat_id",
+        "pages[0].source_ref",
+        "pages[0].scene_id",
+        "pages[0].adaptation_choices",
+        "pages[0].nemu_approval",
+        "pages[0].draft_approval",
+        "pages[0].page_approval",
+        "panels[0].beat_id",
+        "panels[0].source_ref",
+        "panels[0].scene_id",
+        "panels[0].action.actor",
+        "panels[0].action.verb",
+        "panels[0].action.object",
+        "panels[0].composition",
+        "panels[0].environment.place",
+        "panels[0].environment.fixed_landmarks",
+        "panels[0].environment.light",
+        "panels[0].must_show",
+        "panels[0].face_expected",
+        "panels[0].continuity_from",
+        "panels[0].crop_anchor",
+        "panels[0].anchor_boxes[0].box",
+        "panels[0].anchor_boxes[0].label",
+    ):
+        assert any(expected_substr in err for err in errors), (
+            f"Missing error for {expected_substr}: {errors}"
+        )
+
+
+def test_t15_rtl_reading_order_and_overlap_detection() -> None:
+    """T15: Verify RTL (top-right -> top-left, top -> bottom) vs malformed/overlapping layouts."""
+    schema = _load_json(STORYBOARD_SCHEMA_PATH)
+    demo = _load_json(DEMO_PAGE_PATH)
+    assert validate_reading_order(demo["pages"][0], demo["reading_order"]) == []
+
+    # 5-panel Nemu RTL layout:
+    # Row 1: p1 (full)
+    # Row 2: p2 (right, hand closeup, face_expected=False), p3 (left, armor)
+    # Row 3: p4 (full, portal transition)
+    # Row 4: p5 (full, wide arrival)
+    rtl_panels: list[dict[str, Any]] = [
+        {
+            "panel_id": "p01_01",
+            "box": [0.0, 0.0, 1.0, 0.22],
+            "characters": ["ho_anh_hieu"],
+            "face_expected": True,
+            "prompt_tags": "monochrome, manga, room, wide establishing",
+        },
+        {
+            "panel_id": "p01_02",
+            "box": [0.58, 0.23, 0.42, 0.19],
+            "characters": ["ho_anh_hieu"],
+            "face_expected": False,
+            "prompt_tags": "monochrome, manga, room, hand closeup mouse",
+        },
+        {
+            "panel_id": "p01_03",
+            "box": [0.0, 0.23, 0.56, 0.19],
+            "characters": ["ho_anh_hieu"],
+            "face_expected": True,
+            "prompt_tags": "monochrome, manga, room, armor appearing",
+        },
+        {
+            "panel_id": "p01_04",
+            "box": [0.0, 0.43, 1.0, 0.21],
+            "characters": ["ho_anh_hieu"],
+            "face_expected": True,
+            "prompt_tags": "monochrome, manga, portal boundary, stepping through",
+        },
+        {
+            "panel_id": "p01_05",
+            "box": [0.0, 0.65, 1.0, 0.35],
+            "characters": ["ho_anh_hieu"],
+            "face_expected": True,
+            "prompt_tags": "monochrome, manga, sky ocean orchard, wings open",
+        },
+    ]
+    rtl_page: dict[str, Any] = {
+        "page_number": 1,
+        "layout": "custom",
+        "panels": rtl_panels,
+    }
+    rtl_5panel_sb: dict[str, Any] = {
+        "chapter_id": "chuong_1_nemu",
+        "reading_order": "rtl",
+        "pages": [rtl_page],
+    }
+    assert validate_storyboard(rtl_5panel_sb, schema) == []
+    assert validate_reading_order(rtl_page, "rtl") == []
+
+    # Swap Row 2 order (left panel before right panel) -> must trigger RTL violation
+    swapped_row2: dict[str, Any] = {
+        "panels": [
+            rtl_panels[0],
+            rtl_panels[2],
+            rtl_panels[1],
+            rtl_panels[3],
+            rtl_panels[4],
+        ]
+    }
+    rtl_errors = validate_reading_order(swapped_row2, "rtl")
+    assert any("RTL violation" in e for e in rtl_errors)
+    # Same left-before-right order IS valid in LTR
+    assert validate_reading_order(swapped_row2, "ltr") == []
+
+    # Swap vertical order (bottom panel before top panel) -> must trigger vertical violation
+    swapped_vertical: dict[str, Any] = {
+        "panels": [
+            rtl_panels[4],
+            rtl_panels[0],
+        ]
+    }
+    vert_errors = validate_reading_order(swapped_vertical, "rtl")
+    assert any("vertical violation" in e for e in vert_errors)
+
+    # Overlapping panels and out-of-bounds panel
+    overlapping_page = {
+        "panels": [
+            {"panel_id": "p01_01", "box": [0.40, 0.0, 0.60, 0.30]},
+            {"panel_id": "p01_02", "box": [0.0, 0.0, 0.55, 0.30]},
+            {"panel_id": "p01_03", "box": [0.60, 0.40, 0.50, 0.30]},
+        ]
+    }
+    overlap_errors = validate_reading_order(overlapping_page, "rtl")
+    assert any("overlapping panel boxes" in e for e in overlap_errors)
+    assert any("overflows page bounds" in e for e in overlap_errors)
+
+
+def test_panel_state_acting_and_anchor_purposes() -> None:
+    schema = _load_json(STORYBOARD_SCHEMA_PATH)
+    panel = {
+        "panel_id": "p01_01",
+        "box": [0.0, 0.0, 1.0, 1.0],
+        "prompt_tags": "a person in a room reading a book",
+        "characters": ["hero"],
+        "action": {"actor": "hero", "verb": "reading", "object": "book"},
+        "state": {"outfit": "dark coat", "pose": "standing"},
+        "acting": {"gaze_target": "book", "mouth": "small smile"},
+        "anchor_boxes": [{"label": "face", "box": [0.1, 0.1, 0.2, 0.2]}],
+    }
+
+    def payload(value: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "chapter_id": "test",
+            "reading_order": "rtl",
+            "pages": [{"page_number": 1, "layout": "custom", "panels": [value]}],
+        }
+
+    assert validate_storyboard(payload(panel), schema) == []
+    for purpose in ("content", "dialogue", "whitespace"):
+        candidate = {
+            **panel,
+            "anchor_boxes": [{"label": "region", "box": [0.1, 0.1, 0.2, 0.2], "purpose": purpose}],
+        }
+        assert validate_storyboard(payload(candidate), schema) == []
+
+    invalid_cases = [
+        {**panel, "state": {}},
+        {**panel, "state": {"mood": "happy"}},
+        {**panel, "state": {"outfit": "  "}},
+        {**panel, "acting": []},
+        {**panel, "acting": {"mouth": ""}},
+        {**panel, "acting": {"face": "smile"}},
+        {
+            **panel,
+            "anchor_boxes": [
+                {"label": "region", "box": [0.1, 0.1, 0.2, 0.2], "purpose": "caption"}
+            ],
+        },
+    ]
+    for candidate in invalid_cases:
+        assert validate_storyboard(payload(candidate), schema)

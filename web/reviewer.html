@@ -523,8 +523,14 @@
         <span id="chapter-badge" class="badge">Loading…</span>
         <span id="order-badge" class="badge">RTL</span>
         <span id="dirty-badge" class="badge clean">Saved</span>
+        <span id="gate-a-badge" class="badge dirty">Gate A: Pending</span>
+        <span id="gate-b-badge" class="badge dirty">Gate B: Pending</span>
       </div>
       <div class="topbar-actions">
+        <select id="preview-source-select" aria-label="Page preview source" style="width: auto;">
+          <option value="pages">Final Pages</option>
+          <option value="draft-pages">Draft Previews</option>
+        </select>
         <button id="toggle-overlay-btn" type="button" aria-pressed="true">Overlay: On</button>
         <button id="save-btn" type="button" class="primary">Save &amp; Re-compose</button>
       </div>
@@ -558,6 +564,18 @@
       </main>
 
       <aside class="inspector" aria-label="Panel and speech bubble inspector">
+        <section class="card" aria-labelledby="gates-heading">
+          <h2 id="gates-heading">
+            <span>Approvals &amp; Stage</span>
+            <span id="page-hashes-label" class="badge">—</span>
+          </h2>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+            <button id="approve-nemu-btn" type="button">Approve Nēmu (A)</button>
+            <button id="approve-draft-btn" type="button">Approve Draft (B)</button>
+            <button id="refine-page-btn" type="button" class="primary">Refine Page</button>
+          </div>
+        </section>
+
         <section class="card" aria-labelledby="panels-heading">
           <h2 id="panels-heading">
             <span>Panels</span>
@@ -568,6 +586,22 @@
 
         <section class="card" aria-labelledby="panel-props-heading">
           <h2 id="panel-props-heading">Panel Generation</h2>
+          <div class="bubble-grid-2">
+            <div class="field">
+              <label for="reroll-mode-select">Render Mode</label>
+              <select id="reroll-mode-select">
+                <option value="draft">Draft</option>
+                <option value="refine">Refine</option>
+                <option value="final" selected>Final (Direct)</option>
+              </select>
+            </div>
+            <div class="field" style="justify-content: flex-end;">
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <input id="reroll-select-checkbox" type="checkbox" checked>
+                Select as active
+              </label>
+            </div>
+          </div>
           <div class="field">
             <label for="pose-select">Pose ID</label>
             <select id="pose-select"></select>
@@ -584,6 +618,14 @@
             </div>
           </div>
           <button id="reroll-btn" type="button" class="warn">Re-roll Panel</button>
+          <div class="field">
+            <label for="revision-select">Saved Revisions</label>
+            <div class="seed-row">
+              <select id="revision-select"></select>
+              <button id="select-revision-btn" type="button">Activate</button>
+            </div>
+            <small id="revision-status" style="color: var(--text-muted);"></small>
+          </div>
         </section>
 
         <section class="card" aria-labelledby="bubbles-heading">
@@ -622,6 +664,13 @@
         chapterBadge: document.getElementById("chapter-badge"),
         orderBadge: document.getElementById("order-badge"),
         dirtyBadge: document.getElementById("dirty-badge"),
+        gateABadge: document.getElementById("gate-a-badge"),
+        gateBBadge: document.getElementById("gate-b-badge"),
+        previewSourceSelect: document.getElementById("preview-source-select"),
+        pageHashesLabel: document.getElementById("page-hashes-label"),
+        approveNemuBtn: document.getElementById("approve-nemu-btn"),
+        approveDraftBtn: document.getElementById("approve-draft-btn"),
+        refinePageBtn: document.getElementById("refine-page-btn"),
         toggleOverlayBtn: document.getElementById("toggle-overlay-btn"),
         saveBtn: document.getElementById("save-btn"),
         prevPageBtn: document.getElementById("prev-page-btn"),
@@ -631,11 +680,16 @@
         overlay: document.getElementById("stage-overlay"),
         panelList: document.getElementById("panel-list"),
         activePanelLabel: document.getElementById("active-panel-label"),
+        rerollModeSelect: document.getElementById("reroll-mode-select"),
+        rerollSelectCheckbox: document.getElementById("reroll-select-checkbox"),
         poseSelect: document.getElementById("pose-select"),
         promptTagsInput: document.getElementById("prompt-tags-input"),
         seedInput: document.getElementById("seed-input"),
         randomSeedBtn: document.getElementById("random-seed-btn"),
         rerollBtn: document.getElementById("reroll-btn"),
+        revisionSelect: document.getElementById("revision-select"),
+        selectRevisionBtn: document.getElementById("select-revision-btn"),
+        revisionStatus: document.getElementById("revision-status"),
         addBubbleBtn: document.getElementById("add-bubble-btn"),
         bubblesContainer: document.getElementById("bubbles-container"),
         toast: document.getElementById("toast"),
@@ -737,7 +791,8 @@
         const page = getCurrentPage();
         if (!page) return;
         const num = String(page.page_number).padStart(2, "0");
-        el.pageImage.src = `/pages/page_${num}.png?t=${Date.now()}`;
+        const sourcePrefix = el.previewSourceSelect.value === "draft-pages" ? "/draft-pages" : "/pages";
+        el.pageImage.src = `${sourcePrefix}/page_${num}.png?t=${Date.now()}`;
         el.pageImage.alt = `Manga page ${page.page_number}`;
       }
 
@@ -1009,7 +1064,46 @@
         el.promptTagsInput.value = activePanel.prompt_tags || "";
         el.seedInput.value = activePanel.seed !== undefined && activePanel.seed !== null ? String(activePanel.seed) : "";
 
+        renderApprovalsAndRevisions(page, activePanel);
         renderBubblesEditor(activePanel);
+      }
+
+      function renderApprovalsAndRevisions(page, activePanel) {
+        const gateAOk = Boolean(page?.gate_a?.approved ?? page?.nemu_approval);
+        const gateBOk = Boolean(page?.gate_b?.approved ?? page?.draft_approval ?? page?.page_approval);
+        el.gateABadge.textContent = gateAOk ? "Gate A: Approved" : "Gate A: Pending";
+        el.gateABadge.className = `badge ${gateAOk ? "clean" : "dirty"}`;
+        el.gateBBadge.textContent = gateBOk ? "Gate B: Approved" : "Gate B: Pending";
+        el.gateBBadge.className = `badge ${gateBOk ? "clean" : "dirty"}`;
+        el.approveDraftBtn.disabled = !gateAOk;
+        el.refinePageBtn.disabled = !gateBOk;
+        const nHash = page?.nemu_hash ? String(page.nemu_hash).slice(0, 8) : "—";
+        const lHash = page?.layout_hash ? String(page.layout_hash).slice(0, 8) : "—";
+        el.pageHashesLabel.textContent = `A:${nHash} B:${lHash}`;
+
+        const mode = el.rerollModeSelect.value === "draft" ? "draft" : "final";
+        const revBucket = page?.revisions?.[activePanel.panel_id]?.[mode] || [];
+        el.revisionSelect.innerHTML = "";
+        if (revBucket.length === 0) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = `No saved ${mode} revisions`;
+          el.revisionSelect.appendChild(opt);
+          el.selectRevisionBtn.disabled = true;
+          el.revisionStatus.textContent = "";
+        } else {
+          for (const rev of revBucket) {
+            const opt = document.createElement("option");
+            opt.value = String(rev.revision);
+            const activeTag = rev.selected ? " [ACTIVE]" : "";
+            const seedTag = rev.seed != null ? ` seed=${rev.seed}` : "";
+            opt.textContent = `r${String(rev.revision).padStart(2, "0")}${seedTag}${activeTag}`;
+            if (rev.selected) opt.selected = true;
+            el.revisionSelect.appendChild(opt);
+          }
+          el.selectRevisionBtn.disabled = false;
+          el.revisionStatus.textContent = `${revBucket.length} ${mode} revision(s) available`;
+        }
       }
 
       function renderBubblesEditor(panel) {
@@ -1179,6 +1273,14 @@
         renderOverlay();
       }
 
+      async function reloadStoryboardState() {
+        const resp = await fetch("/api/storyboard");
+        if (!resp.ok) throw new Error("Failed to refresh /api/storyboard");
+        state.storyboard = await resp.json();
+        setDirty(false);
+        renderAll();
+      }
+
       async function saveStoryboard() {
         if (!state.storyboard) return;
         el.saveBtn.disabled = true;
@@ -1195,7 +1297,7 @@
             showToast(msg, "error");
             return;
           }
-          setDirty(false);
+          await reloadStoryboardState();
           refreshPageImage();
           showToast(`Saved & re-composed ${(data.pages || []).length} page(s).`, "success");
         } catch (err) {
@@ -1216,6 +1318,8 @@
             panel_id: panel.panel_id,
             pose_id: el.poseSelect.value,
             prompt_tags: el.promptTagsInput.value,
+            mode: el.rerollModeSelect.value,
+            select: el.rerollSelectCheckbox.checked,
           };
           const rawSeed = el.seedInput.value.trim();
           if (rawSeed !== "") {
@@ -1238,17 +1342,94 @@
             return;
           }
 
-          panel.pose_id = payload.pose_id;
-          panel.prompt_tags = payload.prompt_tags;
-          panel.seed = data.seed;
-          el.seedInput.value = String(data.seed);
-          refreshPageImage();
-          showToast(`Re-rolled ${data.panel_id} (${data.mode}, seed=${data.seed}).`, "success");
+          await reloadStoryboardState();
+          if (data.selected !== false) {
+            if (payload.mode === "draft") {
+              el.previewSourceSelect.value = "draft-pages";
+            }
+            refreshPageImage();
+          }
+          const selLabel = data.selected === false ? "saved unselected" : "active";
+          showToast(`Re-rolled ${data.panel_id} (${data.render_mode || data.mode}, ${selLabel}, seed=${data.seed}).`, "success");
         } catch (err) {
           showToast(`Re-roll error: ${err.message}`, "error");
         } finally {
           el.rerollBtn.disabled = false;
           el.rerollBtn.removeAttribute("aria-busy");
+        }
+      }
+
+      async function approveGate(gate) {
+        const page = getCurrentPage();
+        if (!page) return;
+        try {
+          const resp = await fetch("/api/approve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ gate, page_number: page.page_number }),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            showToast(data.error || `Gate ${gate} approval failed`, "error");
+            return;
+          }
+          await reloadStoryboardState();
+          showToast(`Approved ${gate.toUpperCase()} for page ${page.page_number}.`, "success");
+        } catch (err) {
+          showToast(`Approval error: ${err.message}`, "error");
+        }
+      }
+
+      async function selectPanelRevision() {
+        const panel = getCurrentPanel();
+        if (!panel || !el.revisionSelect.value) return;
+        const revNum = Number.parseInt(el.revisionSelect.value, 10);
+        const mode = el.rerollModeSelect.value === "draft" ? "draft" : "final";
+        try {
+          const resp = await fetch("/api/select-revision", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ panel_id: panel.panel_id, revision: revNum, mode }),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            showToast(data.error || "Select revision failed", "error");
+            return;
+          }
+          await reloadStoryboardState();
+          if (mode === "draft") {
+            el.previewSourceSelect.value = "draft-pages";
+          }
+          refreshPageImage();
+          showToast(`Activated ${panel.panel_id} revision r${String(revNum).padStart(2, "0")}.`, "success");
+        } catch (err) {
+          showToast(`Revision error: ${err.message}`, "error");
+        }
+      }
+
+      async function refineCurrentPage() {
+        const page = getCurrentPage();
+        if (!page) return;
+        el.refinePageBtn.disabled = true;
+        try {
+          const resp = await fetch("/api/refine", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ page_number: page.page_number }),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            showToast(data.error || "Refine failed", "error");
+            return;
+          }
+          el.previewSourceSelect.value = "pages";
+          await reloadStoryboardState();
+          refreshPageImage();
+          showToast(`Refined page ${page.page_number} (${data.mode}).`, "success");
+        } catch (err) {
+          showToast(`Refine error: ${err.message}`, "error");
+        } finally {
+          renderAll();
         }
       }
 
@@ -1260,6 +1441,12 @@
           renderOverlay();
         });
 
+        el.previewSourceSelect.addEventListener("change", refreshPageImage);
+        el.approveNemuBtn.addEventListener("click", () => approveGate("nemu"));
+        el.approveDraftBtn.addEventListener("click", () => approveGate("draft"));
+        el.refinePageBtn.addEventListener("click", refineCurrentPage);
+        el.selectRevisionBtn.addEventListener("click", selectPanelRevision);
+        el.rerollModeSelect.addEventListener("change", renderAll);
         el.saveBtn.addEventListener("click", saveStoryboard);
         el.rerollBtn.addEventListener("click", rerollActivePanel);
 
